@@ -26,6 +26,11 @@ export interface EditorialScores {
   novelty: number;
   priorityWeight: number;
   total: number;
+  /**
+   * Editorial quality flags (absent when none): OVERLONG_TITLE / TITLE_DUPLICATES_ABSTRACT lower
+   * the total; NO_DEMONSTRATED_FINDINGS means significance 0. None rejects a paper by itself.
+   */
+  flags?: string[];
 }
 
 export interface SelectedArticle {
@@ -63,11 +68,30 @@ export interface EvidenceDecision {
   pack?: EvidencePack;
 }
 
+export interface OmittedArticle {
+  analysisId: string;
+  paperId: string;
+  role: ArticleRole;
+  format: ArticleFormat;
+  /** Rejected writing attempts of the article (the bounded retry limit). */
+  attempts: number;
+  errorKind: string;
+  /** The last validation message (our own wording; no model output beyond its quote). */
+  reason: string;
+  at: string;
+}
+
 /** Persisted checkpoints: a restarted run resumes here instead of repeating paid work. */
 export interface PublicationCheckpoint {
   selection?: SelectedArticle[];
   variantIds?: Record<string, string>;
   outlook?: OutlookReportModel;
+  /**
+   * Selected articles left out of the edition after their bounded retries were used up on
+   * validation failures (with the reason). The published issue, its Ufuk Raporu and layout are
+   * built from the remaining articles.
+   */
+  omitted?: OmittedArticle[];
   /** Per analysisId; absent in checkpoints written before article-v6 (planned on resume). */
   evidence?: Record<string, EvidenceDecision>;
   /**

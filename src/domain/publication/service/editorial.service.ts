@@ -55,8 +55,42 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
   return shared / (a.size + b.size - shared);
 }
 
+/**
+ * A "finding" the analysis itself marks as not being a result: no data or experiments, a
+ * description of a proposal's design, an unsupported assertion. Theoretical results ("we prove",
+ * "the bound is tight") are results and are not matched.
+ */
+const NOT_A_RESULT =
+  /\b(?:no (?:empirical |experimental )?(?:findings?|results?|data|experiments?|evidence)\b|not (?:a )?(?:tested|demonstrated|validated|measured) (?:result|finding)|(?:is|are) asserted|research proposals?|proposal (?:design|framework|templates?)|prospective rather than)/i;
+
+/** Findings that report something demonstrated (the input of every significance signal). */
+export function demonstratedFindings(paper: ResearchPaperView) {
+  return (paper.analysis?.findings ?? []).filter(
+    (f) => !NOT_A_RESULT.test(`${f.statement} ${f.evidence}`),
+  );
+}
+
 const findingsText = (paper: ResearchPaperView): string =>
-  (paper.analysis?.findings ?? []).map((f) => `${f.statement} ${f.evidence}`).join(' ');
+  demonstratedFindings(paper)
+    .map((f) => `${f.statement} ${f.evidence}`)
+    .join(' ');
+
+/** Title longer than any real title. */
+const MAX_TITLE_CHARS = 300;
+/** Malformed metadata lowers the editorial score; it never rejects a paper by itself. */
+const MALFORMED_METADATA_FACTOR = 0.7;
+
+/** Metadata that is not a normal title/abstract pair (e.g. the abstract pasted as the title). */
+export function metadataFlags(paper: ResearchPaperView): string[] {
+  const flags: string[] = [];
+  const title = paper.title.trim();
+  if (title.length > MAX_TITLE_CHARS) flags.push('OVERLONG_TITLE');
+  const abstract = (paper.abstract ?? '').trim();
+  if (title.length > 150 && abstract.startsWith(title.slice(0, 150))) {
+    flags.push('TITLE_DUPLICATES_ABSTRACT');
+  }
+  return flags;
+}
 
 /**
  * Significance supported by the available evidence (0..1), from the cached analysis of the
@@ -64,11 +98,15 @@ const findingsText = (paper: ResearchPaperView): string =>
  * validated results, and peer review. A heuristic, documented as such; no LLM call.
  */
 export function significanceOf(paper: ResearchPaperView): number {
-  const findings = paper.analysis?.findings ?? [];
+  const all = paper.analysis?.findings ?? [];
+  const findings = demonstratedFindings(paper);
+  // Findings that are all "no results / proposal design / assertion": nothing demonstrated yet.
+  if (all.length > 0 && findings.length === 0) return 0;
   const text = findingsText(paper);
-  const all = `${text} ${paper.analysis?.methods ?? ''}`;
+  const context = `${text} ${paper.analysis?.methods ?? ''}`;
   let score = 0;
-  if (/\d/.test(text)) score += 0.3; // quantified results
+  // Quantified results; digits inside identifiers ("F191", "v1.0") are not quantities.
+  if (/(?<![\p{L}\d.])\d/u.test(text)) score += 0.3;
   if (
     /\b(baseline|compared|comparison|outperform\w*|state[- ]of[- ]the[- ]art|than|improv\w*|reduc\w*|increas\w*)\b/i.test(
       text,
@@ -78,7 +116,7 @@ export function significanceOf(paper: ResearchPaperView): number {
   }
   if (
     /\b(real[- ]world|real robots?|hardware|physical|field|clinical|in vivo|deploy\w*|prototype|patients?)\b/i.test(
-      all,
+      context,
     )
   ) {
     score += 0.2; // validated beyond simulation / benchmark
@@ -279,8 +317,17 @@ export class EditorialService {
     const titleTokens = contentTokens(paper.title);
     const novelty = round(1 - Math.max(0, ...previous.map((p) => jaccard(titleTokens, p))));
     const priorityWeight = PRIORITY_FACTOR[topic.priority];
+    const flags = metadataFlags(paper);
+    const findings = paper.analysis?.findings ?? [];
+    if (findings.length > 0 && demonstratedFindings(paper).length === 0) {
+      flags.push('NO_DEMONSTRATED_FINDINGS'); // significance is 0; not rejected by itself
+    }
+    const quality = flags.some((f) => f !== 'NO_DEMONSTRATED_FINDINGS')
+      ? MALFORMED_METADATA_FACTOR
+      : 1;
     const total = round(
       priorityWeight *
+        quality *
         (WEIGHTS.relevance * relevance +
           WEIGHTS.significance * significance +
           WEIGHTS.recency * recency +
@@ -291,7 +338,15 @@ export class EditorialService {
       topicKey: topic.topicKey,
       priority: topic.priority,
       knowledgeLevel: topic.knowledgeLevel,
-      scores: { relevance, significance, recency, novelty, priorityWeight, total },
+      scores: {
+        relevance,
+        significance,
+        recency,
+        novelty,
+        priorityWeight,
+        total,
+        ...(flags.length > 0 ? { flags } : {}),
+      },
       tokens,
     };
   }

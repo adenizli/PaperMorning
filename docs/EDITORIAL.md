@@ -65,6 +65,8 @@ Ek Claude çağrısı yoktur: makale başına bir yazı çağrısı ve sayı ba�
 | `novelty` | okura önceki sayılarda yayımlanan başlıklar | 1 − en yüksek başlık benzerliği (Jaccard) |
 | `priorityWeight` | konu önceliği | HIGH 1.0, MEDIUM 0.85, LOW 0.7 |
 
+**Öz ve üst veri (2026-11-29 incelemesi):** Analizin bulguları yalnızca "bulgu yok / öneri tasarımı / desteksiz iddia" ise önem 0'dır (`NO_DEMONSTRATED_FINDINGS`); kuramsal sonuçlar ("we prove …") etkilenmez. 300 karakteri aşan başlık veya özetin başını tekrarlayan başlık (`OVERLONG_TITLE`, `TITLE_DUPLICATES_ABSTRACT`) toplam puanı 0,7 ile çarpar. Kimlik numaralarındaki rakamlar ("F191", "v1.0") ölçülmüş sonuç sayılmaz. Hiçbiri bir makaleyi tek başına reddetmez; bayraklar `scores.flags` içinde görünür.
+
 Puanlar checkpoint'te (`publication_run.checkpoint.selection[].scores`) şeffaflık için saklanır.
 
 ## İçerik modelleri

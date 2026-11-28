@@ -438,6 +438,13 @@ const SOURCE_NON_EMPIRICAL = new RegExp(
     'no (?:new )?(?:empirical|experimental) (?:data|results?|evidence|study|studies|validation|evaluation|work)',
     'without (?:any )?(?:empirical|experimental) (?:data|results?|evidence|validation|evaluation|testing)',
     'not (?:yet )?(?:been )?(?:empirically|experimentally) (?:tested|validated|evaluated|verified)',
+    // Self-described research proposals and prospective (not yet conducted) work, as in the
+    // 2026-11-29 source: "The working edition is prospective rather than experimental.",
+    // "Prospective, nonclinical research proposals."
+    '(?:prospective|theoretical|conceptual|speculative) rather than (?:experimental|empirical)',
+    '(?:is|are) not (?:an? )?(?:experimental|empirical) (?:study|studies|work|paper|report)',
+    '(?:prospective|non-?clinical)(?:,? (?:prospective|non-?clinical))? research proposals?',
+    'no experiments (?:are|were) (?:performed|conducted|carried out)',
   ].join('|'),
 );
 /** Any empirical claim in the evidence contradicts a "non-empirical work" reading. */

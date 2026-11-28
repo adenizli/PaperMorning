@@ -583,3 +583,21 @@ PDF kontrolü: pasajlı makalede kaynak kartında "Özet ve seçilmiş tam metin
 
 Geri alma: önceki SHA'ya dönmek yeterlidir (§20). Yeni tablolar eski kodla okunmaz ve zarar vermez; `migration:revert` gerekmez. Pasajla yazılmış yazıların `coverage` değeri korunur (sütun daraltılmaz).
 
+
+## 22. Kanıt yanlış pozitifi, makale çıkarma ve `--force` (2026-11-29 incelemesi)
+
+- **Doğrulama düzeltmesi:** Kaynak kendini açıkça ileriye dönük/deneysel olmayan bir öneri olarak tanıtıyorsa ("The working edition is prospective rather than experimental.", "Prospective, nonclinical research proposals.") yazının bu nitelemeyi aktarması kabul edilir. Belirli bir deneyin veya uygulanabilirliğin sınanmadığı iddiaları yine reddedilir. Üretim cümlesi ve kaydı `test/fixtures/production-2026-11-29.fixture.ts` içinde regresyon testidir; tam dışa aktarımla yerelde: `PM_REGRESSION_FILE=<dosya> npm run test:unit -- --runTestsByPath test/unit/publication/production-regression.spec.ts`.
+- **Makale çıkarma:** Bir yazı sınırlı deneme hakkını (3) **doğrulama hatalarıyla** tüketirse ve geri kalan sayı mevcut kurallara uyuyorsa (en az bir makale, manşet tam sayfa) o makale sayıdan çıkarılır; `checkpoint.omitted` (neden, deneme sayısı) ve log kaydı tutulur, Ufuk Raporu ve düzen kalan makalelerden kurulur. Altyapı, bütçe veya kira hataları makale çıkarmaz. `publication:prepare` çıktısında `omitted` alanı.
+- **`publication:prepare --force`:** yalnızca yeniden deneme bekleme süresini (back-off) atlar. Etkin kira, deneme sınırı, kalıcı hata, doğrulama ve günlük LLM bütçesi aynen geçerlidir. Ücretli bir denemedir; onay gerekir.
+
+2026-11-29 sayısının devamı (onay ve deploy sonrası, veritabanı müdahalesi yok):
+
+```bash
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user <okur> --date 2026-11-29 | jq '{state, next}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:check --analysis 0c2379ad-ec32-4337-a812-246b9ab9d31e \
+  --text "Özet ampirik bulgu bildirmiyor; yazarlar çalışma sürümünü deneysel değil, ileriye dönük olarak niteliyor." | jq '{accepted, problems}'
+# Ücretli (yalnızca eksik yazılar ve Ufuk Raporu); --force yalnızca bekleme süresini atlar:
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user <okur> --date 2026-11-29 --force | jq '{outcome, reason, omitted, attempts}'
+```
+
+Seçim checkpoint'te korunur: 2026-11-29 sayısının seçimi değişmez. Editoryal puanlamadaki değişiklik (kanıtlanmış bulgusu olmayan öneriler ve bozuk üst veri daha düşük sıralanır) yalnızca yeni seçimleri etkiler.
