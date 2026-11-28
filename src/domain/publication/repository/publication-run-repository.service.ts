@@ -40,6 +40,11 @@ export class PublicationRunRepositoryService {
     leaseSeconds: number,
     maxAttempts: number,
     writerVersion = '',
+    /**
+     * Operator `--force`: a FAILED, retryable run is claimable before its back-off expires. Never
+     * bypasses an active lease, the attempt limit, retryability, validation or the LLM budget.
+     */
+    ignoreBackoff = false,
   ): Promise<PublicationRunClaim> {
     const rows: { id: string; claim_token: string }[] = await this.repo.query(
       `INSERT INTO publication_run
@@ -60,10 +65,11 @@ export class PublicationRunRepositoryService {
        WHERE (publication_run.status = 'FAILED' AND publication_run.retryable
                AND (publication_run.attempt_count < $4
                     OR coalesce(publication_run.checkpoint->>'writerVersion', '') <> $5)
-               AND (publication_run.next_attempt_at IS NULL OR publication_run.next_attempt_at <= now()))
+               AND (publication_run.next_attempt_at IS NULL OR publication_run.next_attempt_at <= now()
+                    OR $6::boolean))
           OR (publication_run.status = 'RUNNING' AND publication_run.lease_expires_at < now())
        RETURNING id, claim_token`,
-      [userId, issueDate, leaseSeconds, maxAttempts, writerVersion],
+      [userId, issueDate, leaseSeconds, maxAttempts, writerVersion, ignoreBackoff],
     );
     const run = toModel(await this.repo.findOneByOrFail({ userId, issueDate }));
     if (rows.length > 0) return { outcome: 'CLAIMED', run, claimToken: rows[0].claim_token };

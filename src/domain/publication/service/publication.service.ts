@@ -15,11 +15,12 @@ import {
   ResearchRunStatus,
   ResearchService,
 } from '../../research';
-import type { ResearchPaperView } from '../../research';
+import type { EvidencePack, ResearchPaperView } from '../../research';
 import { shiftDate } from '../../../common/time/calendar-date';
 import { IssueModel, IssueStatus } from '../model/issue.model';
 import {
   EvidenceDecision,
+  OmittedArticle,
   PublicationCheckpoint,
   PublicationRunModel,
   PublicationStage,
@@ -72,7 +73,15 @@ export class PublicationService {
     private readonly evidence: PaperEvidenceService,
   ) {}
 
-  async prepareIssue(userId: string, issueDate: string): Promise<PrepareResult> {
+  /**
+   * `force` (operator CLI only) skips the retry back-off of a FAILED run and nothing else: an
+   * active lease, the attempt limit, validation and the daily LLM budget all still apply.
+   */
+  async prepareIssue(
+    userId: string,
+    issueDate: string,
+    options: { force?: boolean } = {},
+  ): Promise<PrepareResult> {
     const existing = await this.issues.findByUserDate(userId, issueDate);
     if (existing?.status === IssueStatus.READY)
       return { outcome: 'READY', issue: existing, run: null };
@@ -94,6 +103,7 @@ export class PublicationService {
       publication.leaseSeconds,
       publication.maxPreparationAttempts,
       ARTICLE_PROMPT_VERSION,
+      options.force === true,
     );
     switch (claim.outcome) {
       case 'COMPLETED':
@@ -213,8 +223,9 @@ export class PublicationService {
       }
       const byId = new Map(candidates.map((c) => [c.analysisId, c]));
       const selection = await this.fitBudget(plan.selection, byId, language, leadLevelOf(profile));
-      // A fresh selection gets a fresh evidence plan (never one left from an earlier attempt).
+      // A fresh selection gets a fresh evidence plan and no omissions from an earlier attempt.
       delete checkpoint.evidence;
+      delete checkpoint.omitted;
       const fullPages = selection.filter((s) => formatOf(s) === 'FULL_PAGE').length;
       this.logger.log(
         `Edition ${profile.reader.userId}/${issueDate}: ${selection.length} article(s) (${fullPages} full page) from ${plan.considered} candidate(s); ${plan.belowFloor} below the floor; ${plan.selection.length - selection.length} dropped for budget`,
@@ -223,7 +234,13 @@ export class PublicationService {
       run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
     }
 
-    const selection: SelectedArticle[] = checkpoint.selection;
+    // Articles omitted earlier in this run (persistently invalid) stay out; the rest of the
+    // edition, its Ufuk Raporu and its layout are built from what remains.
+    checkpoint.omitted ??= [];
+    const omitted = new Set(checkpoint.omitted.map((o) => o.analysisId));
+    const selection: SelectedArticle[] = checkpoint.selection.filter(
+      (item) => !omitted.has(item.analysisId),
+    );
     const views = await this.loadViews(selection, topicKeys);
 
     // Articles this run already finished are reused as checkpointed, even across a prompt
@@ -257,16 +274,37 @@ export class PublicationService {
     for (const item of selection) {
       const view = views.get(item.analysisId)!;
       await lease.assertHeld(); // never pay for a run another worker owns
-      const variant =
-        finished.get(item.analysisId) ??
-        (await this.writer.getOrWrite(view, language, item.knowledgeLevel, formatOf(item), {
-          evidence: checkpoint.evidence?.[item.analysisId]?.pack ?? null,
-        }));
+      const evidence = checkpoint.evidence?.[item.analysisId]?.pack ?? null;
+      let variant;
+      try {
+        variant =
+          finished.get(item.analysisId) ??
+          (await this.writer.getOrWrite(view, language, item.knowledgeLevel, formatOf(item), {
+            evidence,
+          }));
+      } catch (error) {
+        if (error instanceof ClaimLostError) throw error;
+        const omission = await this.omissionFor(item, view, language, evidence, selection, omitted);
+        if (!omission) throw error;
+        omitted.add(item.analysisId);
+        checkpoint.omitted.push(omission);
+        delete checkpoint.outlook; // the report covers exactly the published articles
+        run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
+        this.logger.warn(
+          `Edition ${profile.reader.userId}/${issueDate}: article ${item.analysisId} omitted after ${omission.attempts} rejected attempts (${omission.reason})`,
+        );
+        continue;
+      }
       articles.push({ selection: item, view, variant });
       if (checkpoint.variantIds[item.analysisId] !== variant.id) {
         checkpoint.variantIds[item.analysisId] = variant.id;
         run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
       }
+    }
+
+    // After an omission the next full page leads the edition (layout recomputed, nothing rewritten).
+    if (articles.length > 0 && articles[0].selection.role !== 'COVER') {
+      articles[0] = { ...articles[0], selection: { ...articles[0].selection, role: 'COVER' } };
     }
 
     // A report checkpointed by an older prompt version (run interrupted across an upgrade) is not
@@ -360,6 +398,42 @@ export class PublicationService {
       `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; even the lead story needs up to ${needed.toFixed(4)} USD`,
       true,
     );
+  }
+
+  /**
+   * Whether a failed article may be left out of the edition: only when its own bounded retries
+   * are used up on validation failures (a persistently invalid article; infrastructure errors,
+   * budget and leases never qualify), and only when the rest still makes an edition under the
+   * existing editorial rules: at least one article left, led by a FULL_PAGE article.
+   */
+  private async omissionFor(
+    item: SelectedArticle,
+    view: ResearchPaperView,
+    language: string,
+    evidence: EvidencePack | null,
+    selection: SelectedArticle[],
+    omitted: Set<string>,
+  ): Promise<OmittedArticle | null> {
+    const exhausted = await this.writer.exhaustedValidationFailure(
+      view,
+      language,
+      item.knowledgeLevel,
+      formatOf(item),
+      evidence,
+    );
+    if (!exhausted) return null;
+    const remaining = selection.filter((s) => s !== item && !omitted.has(s.analysisId));
+    if (remaining.length === 0 || formatOf(remaining[0]) !== 'FULL_PAGE') return null;
+    return {
+      analysisId: item.analysisId,
+      paperId: item.paperId,
+      role: item.role,
+      format: formatOf(item),
+      attempts: exhausted.attemptCount,
+      errorKind: exhausted.errorKind ?? 'VALIDATION_FAILED',
+      reason: (exhausted.errorMessage ?? '').slice(0, 500),
+      at: new Date().toISOString(),
+    };
   }
 
   /** An article without passages whose writing failed a grounding check after the plan. */
@@ -469,7 +543,10 @@ export class PublicationService {
       };
     }
     const candidates = planEvidence(pending, views, issues, limits.maxTokensPerArticle);
-    if (candidates.length === 0) return decisions;
+    if (candidates.length === 0) {
+      this.logger.log(`Evidence ${profile.reader.userId}: ${describeEvidence(decisions)}`);
+      return decisions;
+    }
 
     // Slack against everything this edition still has to pay for: every unwritten article (with
     // passages already attached), and the Ufuk Raporu over the WHOLE edition.
@@ -528,9 +605,7 @@ export class PublicationService {
       };
       await this.persistEvidence(lease, checkpoint, decisions);
     }
-    this.logger.log(
-      `Evidence ${profile.reader.userId}: ${papers} paper(s) with full-text excerpts (~${tokens} tokens) of ${candidates.length} with a gap; ${pending.length - candidates.length} on the abstract alone`,
-    );
+    this.logger.log(`Evidence ${profile.reader.userId}: ${describeEvidence(decisions)}`);
     return decisions;
   }
 
@@ -562,6 +637,29 @@ export class PublicationService {
     }
     return byId;
   }
+}
+
+/**
+ * The edition's evidence outcome, with attempts, attachments and failures kept apart:
+ * "3 retrieval attempt(s): 1 attached (~1,204 tokens), 1 failed or unavailable, 1 not attached
+ * for budget; 2 without a gap".
+ */
+export function describeEvidence(decisions: Record<string, EvidenceDecision>): string {
+  const all = Object.values(decisions);
+  const attempted = all.filter((d) => d.attempted || d.status === 'ATTACHED');
+  const attached = attempted.filter((d) => d.status === 'ATTACHED');
+  const budget = attempted.filter(
+    (d) => d.status !== 'ATTACHED' && d.reason?.startsWith('Daily budget'),
+  );
+  const failed = attempted.length - attached.length - budget.length;
+  const tokens = attached.reduce((sum, d) => sum + (d.pack?.tokens ?? 0), 0);
+  const notTried = all.filter((d) => !d.attempted && d.status !== 'ATTACHED');
+  const noGap = notTried.filter((d) => d.gaps.length === 0).length;
+  return (
+    `${attempted.length} retrieval attempt(s): ${attached.length} attached (~${tokens} tokens), ` +
+    `${failed} failed or unavailable, ${budget.length} not attached for budget; ` +
+    `${noGap} without a gap, ${notTried.length - noGap} with a gap not tried (priority or limits)`
+  );
 }
 
 /** The Ufuk Raporu is narrated for the reader's highest-priority topic level. */

@@ -42,7 +42,7 @@ import { runPdfSmoke } from './pdf-smoke';
  *
  *   research:run --topics robotics,quantum-physics [--date 2026-11-24] [--days 7] [--cap 3]
  *   llm:usage [--date 2026-11-24]
- *   publication:prepare --user <username|email> --date 2026-11-24
+ *   publication:prepare --user <username|email> --date 2026-11-24 [--force]  (--force: skip retry back-off only)
  *   publication:status --user <username|email> --date 2026-11-24          (read-only)
  *   issue:preview (--issue <id> | --user <u> --date <d>) [--out <file.pdf>|-] (read-only, no Claude)
  *   delivery:send --user <username|email> --date 2026-11-24      (real send; opt-in + READY required)
@@ -107,9 +107,10 @@ export const cliCommands: Record<string, Command> = {
   'publication:prepare': async (app, args) => {
     const userId = await requireUser(app, args);
     const date = requireDate(args);
+    // --force skips only the retry back-off (never leases, attempt limits, validation or budget).
     const { outcome, reason, issue, run } = await app
       .get(PublicationService)
-      .prepareIssue(userId, date);
+      .prepareIssue(userId, date, { force: args.force === 'true' });
     const config = app.get(AppConfig);
     return {
       outcome,
@@ -129,6 +130,9 @@ export const cliCommands: Record<string, Command> = {
             })),
           }
         : null,
+      forced: args.force === 'true',
+      // Articles left out after their bounded retries were used up (with the reason).
+      omitted: run?.checkpoint.omitted ?? [],
       // Kept for backward compatibility with earlier scripts.
       attempts: run?.attemptCount ?? null,
       retry: run

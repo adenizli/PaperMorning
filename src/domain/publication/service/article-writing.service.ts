@@ -25,7 +25,10 @@ import {
   isEditorialContent,
 } from '../model/article-variant.model';
 import { formatOf, SelectedArticle } from '../model/publication-run.model';
-import { ArticleVariantRepositoryService } from '../repository/article-variant-repository.service';
+import {
+  ArticleVariantRepositoryService,
+  MAX_VARIANT_ATTEMPTS,
+} from '../repository/article-variant-repository.service';
 import { PublicationError } from './publication-error';
 import {
   FEEDBACK_WORST_CASE,
@@ -416,6 +419,27 @@ export class ArticleWritingService {
       }
     }
     return found;
+  }
+
+  /**
+   * The article's current variant when its bounded retries are used up on validation failures
+   * (FAILED, VALIDATION_FAILED, attempts >= MAX_VARIANT_ATTEMPTS); otherwise null.
+   */
+  async exhaustedValidationFailure(
+    view: ResearchPaperView,
+    language: string,
+    level: KnowledgeLevel,
+    format: ArticleFormat,
+    evidence: EvidencePack | null,
+  ): Promise<ArticleVariantModel | null> {
+    const variant = await this.variants.findByFingerprint(
+      this.fingerprintFor(view, language, level, format, evidence),
+    );
+    return variant?.status === GenerationStatus.FAILED &&
+      variant.errorKind === 'VALIDATION_FAILED' &&
+      variant.attemptCount >= MAX_VARIANT_ATTEMPTS
+      ? variant
+      : null;
   }
 
   /** Validation issues of the latest rejected article for this analysis/language/level. */
