@@ -212,7 +212,7 @@ describe('operator CLI (PostgreSQL)', () => {
     expect(failures.analyses).toEqual([]);
     expect(failures.articleVariants).toEqual([
       expect.objectContaining({
-        promptVersion: 'article-v3',
+        promptVersion: 'article-v4',
         attempts: 1,
         maxAttempts: 3,
         retryable: true,
