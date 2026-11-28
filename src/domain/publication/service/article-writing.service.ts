@@ -22,13 +22,8 @@ import {
 import { ArticleVariantRepositoryService } from '../repository/article-variant-repository.service';
 import { PublicationError } from './publication-error';
 
-/**
- * article-v2 (2026-11-27): evidence-grounding rules (reported / unknown / PaperMorning's
- * interpretation; no conclusions from unreported data; qualified comparisons) and the
- * `notReported` field. Bumping these changes every variant fingerprint, so variants written by
- * article-v1 are never reused for new issues; already published issues keep their frozen text.
- */
-export const ARTICLE_PROMPT_VERSION = 'article-v2';
+/** New editions use the expanded editorial brief; existing issue snapshots remain frozen. */
+export const ARTICLE_PROMPT_VERSION = 'article-v3';
 export const ARTICLE_SCHEMA_VERSION = 2;
 export const MAX_NOT_REPORTED = 4;
 
@@ -59,7 +54,10 @@ Kanıt kuralları (her şeyden önce gelir):
 Yazım:
 - Beş bölümü sırasıyla yaz: problem (Araştırmacılar hangi sorunu çözmeye çalıştı?), before (Önceki yaklaşımların güçlü ve zayıf yanları; kaynak anlatmıyorsa bunu söyle), new (Bu çalışmanın özgün katkısı), evidence (Ne yaptılar, neyi neyle karşılaştırdılar, ne bildirdiler?), limits (Hangi koşullarda geçerli, neler bilinmiyor?).
 - notReported: okurun doğal olarak soracağı ama kaynakta yanıtı olmayan en fazla ${MAX_NOT_REPORTED} kısa madde (ör. karşılaştırma tabanının ayrıntısı, deney sayısı, kalan durumların sonucu). Her madde bilinmeyeni adlandırsın ("... özette belirtilmiyor"); yanıt veya tahmin içermesin. Böyle bir nokta yoksa boş dizi ver.
-- Aynı bulguyu bölümler arasında tekrar etme. Kısa ve yoğun paragraflar yaz; uzunluğu kaynağın içeriğiyle orantılı tut.
+- Problem bölümünde okurun araştırma sorusunu anlaması için gerekli kavramı açıkla. Yeni katkıyı anlatırken girdinin ne olduğunu, çalışmanın onu nasıl işlediğini ve sonucun nasıl kullanıldığını, kaynak bunları bildiriyorsa birbirine bağla.
+- Kanıt bölümünde önce deney düzenini, sonra sonuçları anlat. Varsa kullanılan veri, örneklem, değerlendirme ortamı, karşılaştırma tabanı ve ölçütleri eşleştir. Sayısal sonuç için neyin ölçüldüğünü, birimi ve geçerli deney koşullarını birlikte ver. Simülasyon ile gerçek dünya sonuçlarını ayrı anlat.
+- Sınırlar bölümünde test edilen koşullarla aktarım veya genelleme sorularını ayır. Kaynakta belirsizlik, başarısız koşul veya maliyet bildirildiyse ilgili bulgunun sınırını açıklamak için kullan.
+- Kaynak izin verdiğinde özellikle yöntem ve kanıtı ayrı paragraflara böl. Paragrafları boş satırla ayır. Derinlik için önce bildirilmiş ama henüz aktarılmamış ayrıntıları değerlendir. Sabit uzunluk hedefi yok; az bilgi veren kaynaklarda kısa kal. Aynı bulguyu başka sözlerle tekrarlama.
 - Başlık ilgi çekici ama bilimsel olarak savunulabilir olsun.`;
 
 const ARTICLE_SCHEMA = {

@@ -5,7 +5,7 @@
 ## 0. Değişmez kurallar
 
 - **READY sayılar değişmez.** Dondurulmuş içerik veritabanı tetikleyicisiyle, PDF baytları içerik adresli anahtar ve SHA-256 ile korunur. Hiçbir prosedür mevcut bir sayıyı yeniden üretmez, silmez veya PDF'ini değiştirmez (2026-11-26 sayısı dahil).
-- **Yeni metin = yeni sayı kimliği.** Yeni prompt sürümleriyle (article-v2, outlook-v2) yazılmış metin yalnızca **yeni bir tarih** için hazırlanan sayıda görünür. Eski bir tarihi "yeniden üretmek" için kayıt silinmez; eski önbellek kayıtları da (v1 varyantlar/raporlar) yeni sayılarda kullanılmaz, çünkü parmak izleri prompt/şema sürümünü içerir.
+- **Yeni metin = yeni sayı kimliği.** Yeni prompt sürümleriyle (article-v3, outlook-v2) yazılmış metin yalnızca **yeni bir tarih** için hazırlanan sayıda görünür. Eski bir tarihi "yeniden üretmek" için kayıt silinmez; eski önbellek kayıtları da (v1 ve v2 makale varyantları, v1 raporları) yeni sayılarda kullanılmaz, çünkü parmak izleri prompt/şema sürümünü içerir.
 - **Hiçbir şey sessizce açılmaz.** `SCHEDULER_ENABLED`, `MAIL_ENABLED` ve okurun `dailyEmailEnabled` tercihi yalnızca operatörün açık kararıyla değişir. `system:check` etkin durumu sırları yazmadan gösterir.
 - **Testler üretim veritabanında çalıştırılmaz.** `npm test` test veritabanının şemasını siler; yalnızca atılabilir bir PostgreSQL'de çalıştırın (README "Testler").
 
@@ -54,7 +54,7 @@ docker compose up -d
 docker compose logs --tail=80 server
 ```
 
-Logda beklenenler: migration adımı (`No migrations are pending` — bu sürüm şema değiştirmez) ve `PDF template issue-print-v2; Chromium sandbox OFF (explicit, runtime container)`. `.env` içindeki `PDF_CHROMIUM_SANDBOX` satırı artık konteyneri etkilemez (compose sabit `false` kullanır); host için `auto` önerilir.
+Logda beklenenler: migration adımı (`No migrations are pending` — bu sürüm şema değiştirmez) ve `PDF template issue-print-v3; Chromium sandbox OFF (explicit, runtime container)`. `.env` içindeki `PDF_CHROMIUM_SANDBOX` satırı artık konteyneri etkilemez (compose sabit `false` kullanır); host için `auto` önerilir.
 
 Geri dönüş: önceki commit'e `git checkout <önceki-sha>` ve `docker compose build server && docker compose up -d`. Şema değişmediği için veritabanı geri dönüşü gerekmez.
 
@@ -190,7 +190,7 @@ Sayısal denetim (`src/common/text/numeric-claims.ts`) sayıları **değerle** k
 
 Sayıya yapışık harfler türüne göre okunur ve kaynakta **aynı türden** kanıt ister: Türkçe "3B" (üç boyutlu) ile "3D", "3 boyutlu", "three-dimensional" boyuttur; "7B parametre" milyardır. Türkçe "nB" bağlamla ayrılır ("parametre", "token", "$" → milyar; "poz", "görüntü", "nokta bulutu" … → boyut; aksi halde iki okuma da kendi kanıtıyla). Kaynaktaki "3D", "3 milyar"ı veya "3B parametre"yi desteklemez; "128-dimensional", "128 görev"i desteklemez. Ayrık "4 K" ve "300 kelvin" açık sıcaklıktır: yalnızca kaynaktaki kelvin kanıtıyla desteklenir (küçük sayı toleransı yok, "300 tasks" desteklemez); bitişik "4K" binlik veya kelvin olabilir, her okuma kendi kanıtını ister. Kalan, bilerek katı bırakılan belirsizlikler (molar "M", tesla/trilyon "T", "4K video") `numeric-claims.ts` başında listelenmiştir.
 
-Bu yalnızca doğrulama kodudur; prompt ve şema sürümleri (analiz, `article-v2`, `outlook-v2`) **değişmedi**, bu yüzden parmak izleri aynıdır ve başarısız kayıtlar aynı satırda yeniden denenir. Elle veritabanı değişikliği, checkpoint sıfırlama veya kayıt silme gerekmez ve yapılmamalıdır.
+Bu yalnızca doğrulama kodudur; prompt ve şema sürümleri (analiz, o tarihteki `article-v2` ve `outlook-v2`) **değişmedi**, bu yüzden parmak izleri aynıdır ve başarısız kayıtlar aynı satırda yeniden denenir. Elle veritabanı değişikliği, checkpoint sıfırlama veya kayıt silme gerekmez ve yapılmamalıdır.
 
 - **Yazı varyantı** (`article_variant`, `FAILED`, `retryable=true`): bir sonraki hazırlıkta aynı satır yeniden talep edilir, koşul `attempt_count < 3`. Reddedilen çıktı saklanmadığı için bu **bir** yeni Claude yazı çağrısıdır; tamamlanmış diğer varyantlar, analizler ve seçim yeniden ödenmez.
 - **Sayı çalıştırması** (`publication_run`): `WRITING` checkpoint'inden devam eder, `checkpoint.selection` korunur. Koşul: `attempt_count < PUBLICATION_MAX_ATTEMPTS` (varsayılan 5) ve `next_attempt_at` geçmiş olmalı (geri çekilme `10 dk × 2^(deneme−1)`).

@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#203d32" />
+    <meta
+      name="description"
+      content="Robotların hareketinden yıldızların son saatlerine, beş araştırmanın yöntemleri, bulguları ve açık soruları."
+    />
+    <title>Bir dil modeli kendi ağırlıklarını değiştirebilir mi? · PaperMorning</title>
+    <link rel="stylesheet" href="../style.css" />
+    <script src="../reader.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#icerik">İçeriğe geç</a>
+    <div class="progress" aria-hidden="true"><span></span></div>
+    <div class="shell">
+      <header>
+        <div class="utility">
+          <span class="issue-date">28 Kasım 2026 · Cumartesi</span
+          ><a
+            class="pdf"
+            href="https://papermorning-281126.codio-4858.chatgpt.site/PaperMorning-2026-11-28-Baski.pdf"
+            ><span class="pdf-icon" aria-hidden="true">PDF</span> Baskı PDF’ini indir</a
+          >
+        </div>
+        <div class="masthead">
+          <a class="brand" href="../index.html" aria-label="PaperMorning ana sayfa"
+            >Paper<span>Morning</span></a
+          >
+          <p>Araştırma ve bilim dergisi</p>
+        </div>
+        <nav class="site-nav" aria-label="Ana menü">
+          <div class="nav-items">
+            <a href="../index.html">Sayı</a
+            ><a href="../index.html#arastirma-gundemi" aria-current="page">Araştırmalar</a
+            ><a href="../ufuk-raporu/index.html">Ufuk Raporu</a>
+          </div>
+          <span class="nav-meta">5 araştırma · 5 alan</span>
+        </nav>
+      </header>
+      <main id="icerik" tabindex="-1">
+        <p class="breadcrumb"><a href="../index.html">28 Kasım sayısı</a> / Yapay zekâ</p>
+        <header class="article-head">
+          <p class="kicker">Yapay zekâ · Dil modelleri</p>
+          <h1>Bir dil modeli kendi ağırlıklarını değiştirebilir mi?</h1>
+          <p class="dek">
+            Yeni ön baskı, eğitim dışındaki bir düzenleme yolunu inceliyor. Asıl kritik ayrıntı,
+            başarısız değişikliği geri çekebilmek.
+          </p>
+          <div class="metadata">
+            <span class="status">Ön baskı</span><span>18 Kasım 2026 · v2</span
+            ><span>3 dk okuma</span>
+          </div>
+        </header>
+        <figure class="article-figure">
+          <img
+            class=""
+            src="../assets/yapay-zeka.webp"
+            alt="Model parametreleri ve kontrol listesini temsil eden editoryal çizim."
+            fetchpriority="high"
+          />
+          <figcaption class="image-note">Editoryal illüstrasyon</figcaption>
+        </figure>
+        <div class="reader-grid">
+          <nav class="reader-nav" aria-label="Makale bölümleri">
+            <h2>Bu yazıda</h2>
+            <div class="section-links">
+              <a href="#bolum-1">Güncelleme, modelin yazdığı koddan geliyor</a
+              ><a href="#bolum-2">Ağırlık düzenlemesi nerede devreye giriyor?</a
+              ><a href="#bolum-3">Adayların elendiği yer</a
+              ><a href="#bolum-4">Doğruluk artışının kaynağı</a
+              ><a href="#bolum-5">Sekiz oturum, sekiz başarılı iyileştirme değil</a
+              ><a href="#yorum">PaperMorning yorumu</a><a href="#yazinin-kaynaklari">Kaynaklar</a>
+            </div>
+            <div class="reader-tools" aria-label="Yazı boyutu">
+              <button type="button" data-size-change="-1" aria-label="Yazıyı küçült">A−</button>
+              <button type="button" data-size-change="1" aria-label="Yazıyı büyüt">A+</button>
+            </div>
+          </nav>
+          <article
+            class="reading"
+            aria-label="Bir dil modeli kendi ağırlıklarını değiştirebilir mi?"
+          >
+            <p class="standfirst">
+              Bir modelin verdiği cevabı değiştirmek ile o cevabı üreten parametreleri değiştirmek
+              farklı müdahalelerdir. İkinci durumda kazanım sonraki sorulara taşınabilir; aynı
+              nedenle bir hata da kalıcı hâle gelebilir.
+            </p>
+            <section id="bolum-1">
+              <h2>Güncelleme, modelin yazdığı koddan geliyor</h2>
+              <p>
+                Fan ve arkadaşları, 27 milyar parametreli bir modele kendi ağırlıklarına erişim,
+                derecelendirilmiş cevaplar ve kendini çalıştırma araçları veriyor. Model, gradyan
+                tabanlı optimizasyon kullanmadan ağırlık düzenlemeleri öneriyor. Ayrılmış
+                değerlendirmede, seçilmiş bir düzenleme 490 problem üzerinde doğruluğu %57,2’den
+                %63,8’e çıkarıyor: fark 6,6 puan.
+              </p>
+            </section>
+            <section id="bolum-2">
+              <h2>Ağırlık düzenlemesi nerede devreye giriyor?</h2>
+              <p>
+                Bir istem, modelin o anda gördüğü girdiyi değiştirir. Ağırlık düzenlemesi ise
+                sonraki yanıtları üreten parametrelere dokunur. Fan ve arkadaşlarının düzeninde
+                model, hatalı yanıt örnekleri ve çalıştırma araçlarıyla bir değişiklik öneriyor.
+                Adayları sınamak için ileri geçişler yapılıyor. Bulgular değerlendirilirken modelin
+                kendi denemelerinde kullandığı sorular ile araştırmacıların ayırdığı son test farklı
+                tutuluyor.
+              </p>
+            </section>
+            <section id="bolum-3">
+              <h2>Adayların elendiği yer</h2>
+              <p>
+                İkinci protokolde model, kendi denediği seçeneklerden birini saklayabiliyor.
+                Araştırma düzeni daha sonra ayrı tutulmuş 256 alıştırmada seçilen değişikliği temel
+                modelle eşleştirerek karşılaştırıyor. Bu kontrolün ardından model değişikliği
+                sunuyor veya geri çekiyor. Sekiz oturumun üçü bir düzenleme sunuyor. Makaledeki
+                tabloda iki düzenleme son testte anlamlı bir artış gösteriyor, birinin farkı
+                belirsizlik aralığı içinde sıfırla uyumlu.
+              </p>
+            </section>
+            <section id="bolum-4">
+              <h2>Doğruluk artışının kaynağı</h2>
+              <p>
+                En iyi adayda son test doğruluğu %57,2’den %63,8’e çıkıyor. Aynı adayda çıktı
+                sınırına ulaşan yanıt oranı %33,6’dan %26,1’e iniyor. Bu iki değişim birlikte
+                ölçüldü. Sonuç, modelin aynı bütçeyle daha çok cevabı tamamlayabilmesiyle uyumlu.
+                Deney, artışın ne kadarının tamamlanma davranışından geldiğini ayrı bir müdahaleyle
+                ölçmüyor.
+              </p>
+            </section>
+            <section id="bolum-5">
+              <h2>Sekiz oturum, sekiz başarılı iyileştirme değil</h2>
+              <p>
+                E.9’daki protokolde ilk sekiz oturumun beşinde düzenleme geri çekiliyor; üçünde
+                sunuluyor. Her oturum temel ağırlıklardan başlıyor. Bu nedenle sonucu, sekiz
+                güncellemenin birbirinin üzerine yığıldığı bir eğitim eğrisi gibi okumamak
+                gerekiyor. Bulgular belirli model ve değerlendirme düzenine ait; sınırsız
+                özyinelemeli gelişmenin kanıtı değil.
+              </p>
+            </section>
+            <section class="inset" id="yorum">
+              <p class="kicker">PaperMorning yorumu</p>
+              <h2>
+                Kazanç, daha iyi akıl yürütmeden mi; döngüye giren cevapların azalmasından mı
+                geliyor?
+              </h2>
+              <p>
+                Bu fikri araştırırken ilk hedef bir başarı grafiği çizmekten önce güvenilir bir
+                kabul kapısı kurmak olmalı. Müdahalenin önerildiği örnekler, kabul testleri ve son
+                değerlendirme ayrı tutulmalı. Aksi hâlde daha iyi bir model yerine değerlendirme
+                kümesine uyarlanmış bir değişiklik seçilebilir. Güçlü bir karşılaştırma, aynı hesap
+                bütçesiyle yapılan sabit veya rastgele düzenlemeleri de içermeli.
+              </p>
+              <p>
+                <strong>Açık kalan soru</strong><br />Başka görev ailelerinde kazanımın korunması ve
+                önceki becerilerdeki kayıplar ayrıca ölçülmeli. Deney, tüm modellerin kendini
+                güvenle geliştirebildiğini göstermiyor.
+              </p>
+            </section>
+            <details>
+              <summary>Terimler</summary>
+              <dl>
+                <dt>Ağırlık</dt>
+                <dd>Modelin eğitimle elde edilen sayısal parametresi.</dd>
+                <dt>Ayrılmış test</dt>
+                <dd>
+                  Adayların oluşturulmasında ve seçiminde kullanılmayan değerlendirme örnekleri.
+                </dd>
+              </dl>
+            </details>
+            <section class="sources" id="yazinin-kaynaklari">
+              <h2>Kaynaklar</h2>
+              <p>Jiajun Fan, Neil He, Changyi Yang ve arkadaşları · arXiv:2611.21885v2</p>
+              <ul>
+                <li>
+                  <a
+                    href="https://arxiv.org/html/2611.21885v2"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >Language Models Can Rewrite Their Own Weights</a
+                  >
+                </li>
+              </ul>
+              <p><strong>Okuma kapsamı</strong> Ana metin ve E.9 deney protokolü incelendi.</p>
+            </section>
+          </article>
+          <aside class="measurements">
+            <h2>Kanıtın özeti</h2>
+            <div>
+              <b>%57,2 → %63,8</b>
+              <p>En iyi adayın son test doğruluğu.</p>
+            </div>
+            <div>
+              <b>490 problem</b>
+              <p>Ayrılmış son değerlendirme.</p>
+            </div>
+            <div>
+              <b>5 / 8</b>
+              <p>Aday sunulmadan kapanan oturum sayısı.</p>
+            </div>
+          </aside>
+        </div>
+        <nav class="article-next" aria-label="Sayıdaki diğer yazılar">
+          <a href="../robotik/index.html">Bir robotun becerisi nerede başlar?</a
+          ><a href="../enerji/index.html">Sırada · Bataryada farkı yüzeyin şekli yaratabilir</a>
+        </nav>
+
+        <aside class="print-strip">
+          <div>
+            <h2>Baskı sürümü</h2>
+            <p>Tam sayı · A4 · 9 sayfa</p>
+          </div>
+          <a
+            class="pdf"
+            href="https://papermorning-281126.codio-4858.chatgpt.site/PaperMorning-2026-11-28-Baski.pdf"
+            ><span class="pdf-icon" aria-hidden="true">PDF</span> Baskı PDF’ini indir</a
+          >
+        </aside>
+      </main>
+      <footer>
+        <a class="footer-brand" href="../index.html">PaperMorning</a><span>28 Kasım 2026</span
+        ><a href="../kaynaklar/index.html">Kaynaklar ve okuma kapsamı</a>
+      </footer>
+    </div>
+  </body>
+</html>

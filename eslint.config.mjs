@@ -12,6 +12,7 @@ export default tseslint.config(
       'eslint.config.mjs',
       'jest.config.js',
       'test/support/*.mjs',
+      'docs/frontend-reference/reader.js', // Standalone browser prototype, outside the backend TS project.
     ],
   },
   eslint.configs.recommended,

@@ -38,6 +38,21 @@ describe('PDF bookmark title repair (Chromium on Linux duplicates moved headings
     expect(fixed.equals(pdf)).toBe(true);
   });
 
+  it('repairs duplicate ASCII titles without moving the next PDF object', () => {
+    const title = 'PaperMorning yorumu';
+    const pdf = Buffer.from(
+      `%PDF-1.7\n10 0 obj\n<</Title (${title.repeat(2)})/Parent 9 0 R>>\nendobj\n11 0 obj\n`,
+      'ascii',
+    );
+    const result = repairOutlineTitles(pdf, [title]);
+    expect(result.repaired).toBe(1);
+    expect(result.pdf.length).toBe(pdf.length);
+    expect(result.pdf.indexOf('11 0 obj')).toBe(pdf.indexOf('11 0 obj'));
+    expect(result.pdf.toString('ascii')).toContain(
+      `/Title <${Buffer.from(title, 'ascii').toString('hex').toUpperCase()}>`,
+    );
+  });
+
   it('extracts heading text as rendered (tags stripped, entities decoded)', () => {
     expect(
       headingTexts(

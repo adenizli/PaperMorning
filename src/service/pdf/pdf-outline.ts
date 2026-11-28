@@ -8,15 +8,15 @@
  * leave orphaned headings, so the titles are repaired instead.
  *
  * The repair is deliberately narrow and byte-safe:
- * - only `/Title <FEFF…>` hex strings (UTF-16BE, as Chromium writes them) are considered;
+ * - only `/Title` values written as UTF-16BE hex or unescaped printable ASCII are considered;
  * - a title is changed only if it is exactly one of the document's own headings repeated k ≥ 2
  *   times, and it becomes that heading;
- * - the replacement is padded with whitespace inside the hex string (ignored by PDF readers), so
+ * - the replacement is written as hex and padded with whitespace (ignored by PDF readers), so
  *   the file keeps its exact length and every cross-reference offset stays valid.
- * Anything unexpected (literal strings, object streams) is left untouched.
+ * Escaped literals and other unsupported encodings are left untouched.
  */
 
-const TITLE = /\/Title\s*<([0-9A-Fa-f\s]*)>/g;
+const TITLE = /\/Title\s*(<([0-9A-Fa-f\s]*)>|\(([\x20-\x27\x2a-\x5b\x5d-\x7e]*)\))/g;
 
 function decodeUtf16Be(hex: string): string | null {
   const clean = hex.replace(/\s+/g, '');
@@ -56,7 +56,8 @@ export function repairOutlineTitles(
   let out: Buffer | null = null;
   let repaired = 0;
   for (const match of raw.matchAll(TITLE)) {
-    const title = decodeUtf16Be(match[1]);
+    const [, original, hex, literal] = match;
+    const title = hex === undefined ? literal : decodeUtf16Be(hex);
     if (!title) continue;
     const heading = candidates.find(
       (h) =>
@@ -66,10 +67,14 @@ export function repairOutlineTitles(
         title === h.repeat(title.length / h.length),
     );
     if (!heading) continue;
-    const replacement = encodeUtf16Be(heading).padEnd(match[1].length, ' ');
-    if (replacement.length !== match[1].length) continue;
+    const encoded =
+      hex === undefined
+        ? Buffer.from(heading, 'ascii').toString('hex').toUpperCase()
+        : encodeUtf16Be(heading);
+    const replacement = `<${encoded.padEnd(original.length - 2, ' ')}>`;
+    if (replacement.length !== original.length) continue;
     out ??= Buffer.from(pdf);
-    const start = match.index + match[0].indexOf('<') + 1;
+    const start = match.index + match[0].length - original.length;
     out.write(replacement, start, 'latin1');
     repaired++;
   }

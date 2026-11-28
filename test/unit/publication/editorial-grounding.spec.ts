@@ -88,9 +88,9 @@ function articleWith(evidenceBody: string, extra: Record<string, unknown> = {}) 
 const REPORTED =
   'Yazarlar, iki platform ve beş referans yörüngeden oluşan on kombinasyonun dokuzunda konum RMSE değerinin %15–60 azaldığını bildiriyor.';
 
-describe('article-v2 evidence grounding (first issue regression: 9 of 10 combinations)', () => {
-  it('is a new prompt/schema version, so article-v1 variants are never reused', () => {
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v2');
+describe('article evidence grounding (first issue regression: 9 of 10 combinations)', () => {
+  it('versions the expanded brief while preserving the article schema', () => {
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v3');
     expect(ARTICLE_SCHEMA_VERSION).toBe(2);
   });
 
