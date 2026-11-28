@@ -11,6 +11,7 @@ import {
 } from '../../support/fake-integrations';
 import {
   cannedArticle,
+  formatOfPrompt,
   cannedOutlook,
   createReader,
   routingHandler,
@@ -89,15 +90,20 @@ describe('PublicationService (PostgreSQL)', () => {
       ADVANCED,
     );
 
-    // Science is never re-analyzed per reader; B's quantum/ADVANCED variants were already written for A.
+    // Science is never re-analyzed per reader. Article variants are shared by analysis, language,
+    // level AND format: in A's issue both quantum papers are half pages; in B's issue the first
+    // becomes the full-page lead story (a different article, written once), the second is the
+    // same half page and is reused.
     expect(calls('ANALYSIS')).toBe(analysesBefore);
     expect(writesAfterA).toBe(5); // 3 robotics BEGINNER + 2 quantum ADVANCED (remaining slots)
-    expect(calls('ARTICLE')).toBe(5); // B (quantum/ADVANCED) reused both variants: zero new writes
-    const sharedVariant = contentA.articles.find((x) => x.topicKey === 'quantum-physics')!
-      .provenance.variantId;
-    expect(contentB.articles.map((x) => x.provenance.variantId)).toContain(sharedVariant);
+    expect(
+      contentA.articles.filter((x) => x.topicKey === 'quantum-physics').map((x) => x.format),
+    ).toEqual(['HALF_PAGE', 'HALF_PAGE']);
+    expect(contentB.articles.map((x) => x.format)).toEqual(['FULL_PAGE', 'HALF_PAGE']);
+    expect(calls('ARTICLE')).toBe(6); // only B's full-page lead is new
     const variantsA = new Set(contentA.articles.map((x) => x.provenance.variantId));
-    expect(contentB.articles.every((x) => variantsA.has(x.provenance.variantId))).toBe(true);
+    expect(variantsA.has(contentB.articles[0].provenance.variantId)).toBe(false);
+    expect(variantsA.has(contentB.articles[1].provenance.variantId)).toBe(true);
     expect(contentA.articles.map((x) => x.topicKey)).toEqual([
       'robotics',
       'robotics',
@@ -199,9 +205,9 @@ describe('PublicationService (PostgreSQL)', () => {
     await seedPapers();
     let articleCalls = 0;
     fake.handler = routingHandler({
-      ARTICLE: () => {
+      ARTICLE: (params) => {
         if (++articleCalls === 2) throw new Error('simulated crash during writing');
-        return routingHandler()({ system: 'Sen PaperMorning adlı', messages: [] } as never);
+        return { data: cannedArticle(undefined, formatOfPrompt(params)) };
       },
     });
     const a = await createReader(app, 'reader_a', [
@@ -238,12 +244,7 @@ describe('PublicationService (PostgreSQL)', () => {
     await seedAnalyzedPaper(app, 'robotics', {
       abstractSuffix: ' We evaluate over 470,000 rollouts.',
     });
-    const articleWith = (evidence: string) => {
-      const data = cannedArticle();
-      (data.sections as { key: string; body: string }[]).find((s) => s.key === 'evidence')!.body =
-        evidence;
-      return { data };
-    };
+    const articleWith = (findings: string) => ({ data: { ...cannedArticle(), findings } });
     let articleCalls = 0;
     fake.handler = routingHandler({
       ARTICLE: () =>
@@ -260,7 +261,7 @@ describe('PublicationService (PostgreSQL)', () => {
     expect(failed).toMatchObject({ outcome: 'FAILED' });
     expect(failed.run).toMatchObject({ stage: 'WRITING', status: 'FAILED', retryable: true });
     expect(failed.reason).toMatch(
-      /^VALIDATION_FAILED: .*numbers not present in the analysis\/abstract: 470 \[sections\[evidence\]\.body: /,
+      /^VALIDATION_FAILED: .*numbers not present in the analysis\/abstract: 470 \[findings: /,
     );
     const [variantBefore] = await db.query(
       `SELECT id, generation_fingerprint, status, attempt_count, retryable FROM article_variant`,

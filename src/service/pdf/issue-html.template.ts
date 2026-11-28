@@ -5,24 +5,15 @@ import type {
   IssueContentModel,
 } from '../../domain/publication/model/issue-content.model';
 import type {
+  DirectionKind,
+  EvidenceStrength,
   OutlookClaim,
   OutlookMode,
   OutlookReportModel,
 } from '../../domain/publication/model/outlook-report.model';
 
-/**
- * issue-print-v3: adaptive editorial layout.
- * - One article: compact research briefing (masthead strip, no cover page, no contents page, the
- *   Ufuk Raporu follows the article without a forced page break).
- * - Two or more: magazine (cover page with an inline "Bu sayıda" list, the cover story from a
- *   new page, longer articles in two-column reading blocks, a compact briefs section and the Ufuk Raporu
- *   from a new page).
- * Source metadata and links sit directly under each headline so they never end up alone on a
- * page. Only small boxes avoid page breaks; long text flows (orphans/widows 2, headings kept with
- * the following text). The heading hierarchy (h1 brand > h2 articles/report > h3 sections) is what
- * Chromium turns into PDF bookmarks, so nothing decorative is marked up as a heading.
- */
-export const ISSUE_TEMPLATE_VERSION = 'issue-print-v3';
+/** The approved editorial design, with physical A4 slots for formatted editions. */
+export const ISSUE_TEMPLATE_VERSION = 'issue-print-v5';
 
 export interface RenderIssueOptions {
   /** QA preview of an existing snapshot: visibly marked, never a published issue. */
@@ -43,6 +34,16 @@ const MATURITY: Record<string, string> = {
   RESEARCH: 'Araştırma aşaması',
   EARLY_PROTOTYPE: 'Erken prototip',
   FIELD_TESTED: 'Sahada sınanmış',
+};
+const DIRECTION_KIND: Record<DirectionKind, string> = {
+  OBSERVATION: 'Gözlem',
+  HYPOTHESIS: 'Hipotez',
+  PREDICTION: 'Öngörü',
+};
+const STRENGTH: Record<EvidenceStrength, string> = {
+  STRONG: 'güçlü',
+  MODERATE: 'orta',
+  LIMITED: 'sınırlı',
 };
 const SECTION_FALLBACK: Record<string, string> = {
   problem: 'Problem',
@@ -150,6 +151,15 @@ a { color: var(--green); text-decoration: none; }
 .magazine .role-cover .article-body, .magazine .role-feature .article-body {
   column-count: 2; column-gap: 7mm; column-rule: 0.5pt solid var(--rule); }
 .sec h3 { margin-top: 3.5mm; }
+.body p { margin: 0 0 2.2mm; }
+.limits { border-left: 2pt solid var(--rule); padding: 1mm 3mm; margin: 0 0 3mm; font-size: 9.5pt; }
+.limits p { margin: 0; }
+.figures { display: flex; gap: 4mm; margin: 0 0 3mm; break-inside: avoid; }
+.figures div { flex: 1; border-top: 1.25pt solid var(--accent); padding-top: 1mm; }
+.figures .value { display: block; font-size: 15pt; font-weight: 700; }
+.figures .what { font-size: 8.5pt; color: var(--muted); }
+.contents .c-teaser { display: block; font-size: 9pt; color: #444; margin-top: 0.6mm; }
+.strength { font-size: 7.5pt; color: var(--muted); }
 .unknowns { border: 0.75pt solid var(--rule); padding: 2mm 3mm; margin: 3mm 0; font-size: 9pt; break-inside: avoid; }
 .unknowns ul { margin: 0; }
 .glossary { font-size: 8.5pt; margin: 3mm 0 0; }
@@ -170,10 +180,24 @@ a { color: var(--green); text-decoration: none; }
 .article.role-brief h4 { font-size: 9.2pt; margin-top: 2mm; }
 .article + .article.role-brief { border-top: 0.75pt solid var(--rule); padding-top: 3mm; }
 
+/* A4 printable height is 263 mm. Leave 1 mm for Chromium's fractional rounding. */
+.print-sheet { height: 262mm; break-after: page; }
+.print-slot { height: 100%; padding-bottom: 2mm; }
+.slot-content { display: flow-root; }
+.half-sheet .print-slot { height: 50%; }
+.half-sheet .print-slot + .print-slot { border-top: 0.75pt solid var(--rule); padding-top: 3mm; }
+.formatted .print-slot .article { margin: 0; padding: 0; border: 0; }
+.formatted .print-slot .article.role-cover { break-before: auto; }
+.half-sheet h2.headline { font-size: 15pt; }
+.half-sheet .article-body { column-count: 1; }
+.print-sheet .cover { break-after: auto; }
+
 /* Ufuk Raporu */
 .outlook { border-top: 4pt solid var(--green); padding-top: 4mm; }
 .outlook.mode-single { margin-top: 7mm; }
-.magazine .outlook { break-before: page; }
+.magazine:not(.formatted) .outlook { break-before: page; }
+.formatted .outlook h3 { margin-top: 2.6mm; }
+.formatted .outlook .claims li { margin-bottom: 1mm; }
 .outlook .kicker { color: var(--green); }
 .outlook-head { break-inside: avoid; }
 .outlook-sub { color: var(--muted); font-size: 9pt; margin-bottom: 3mm; }
@@ -223,8 +247,32 @@ function article(a: IssueArticle, level: 2 | 3): string {
         `<section class="sec"><${sub}>${e(s.heading || SECTION_FALLBACK[s.key])}</${sub}>${paragraphs(s.body)}</section>`,
     )
     .join('');
+  // Only the abstract was read: say so in the heading, not "the source" (the paper may cover it).
+  const unknownsTitle =
+    a.source.coverage === ContentCoverage.ABSTRACT_ONLY
+      ? 'Özette belirtilmeyenler'
+      : 'Makalede belirtilmeyenler';
   const unknowns = a.notReported?.length
-    ? `<aside class="unknowns" aria-label="Kaynakta belirtilmeyenler"><div class="box-title">Kaynakta belirtilmeyenler</div>${list(a.notReported)}</aside>`
+    ? `<aside class="unknowns" aria-label="${unknownsTitle}"><div class="box-title">${unknownsTitle}</div>${list(a.notReported)}</aside>`
+    : '';
+  // article-v4: flowing journalism (lede, context, contribution, findings) without repeated
+  // section headings; limitations and figures as small boxes. Older snapshots keep sections.
+  const body = a.body
+    ? `<div class="body">${[a.body.context, a.body.contribution, a.body.findings]
+        .filter((t): t is string => Boolean(t))
+        .map(paragraphs)
+        .join('')}</div>`
+    : sections;
+  const figures = a.keyFigures?.length
+    ? `<aside class="figures" aria-label="Rakamlarla">${a.keyFigures
+        .map(
+          (k) =>
+            `<div><span class="value">${e(k.value)}</span><span class="what">${e(k.label)}</span></div>`,
+        )
+        .join('')}</aside>`
+    : '';
+  const limits = a.body
+    ? `<aside class="limits"><p><strong class="sans">Kanıtın sınırları:</strong> ${e(a.body.limitations)}</p></aside>`
     : '';
   const glossary = a.glossary.length
     ? `<aside class="glossary" aria-label="Terimler"><div class="box-title">Terimler</div><dl>${a.glossary
@@ -238,8 +286,9 @@ function article(a: IssueArticle, level: 2 | 3): string {
     <p class="dek">${e(a.dek)}</p>
     ${sourceCard(a)}
   </div>
+  ${a.body ? `<div class="article-body">${body}</div>` : ''}
   <aside class="why"><p><strong class="sans">Neden önemli?</strong> ${e(a.whyItMatters)}</p></aside>
-  <div class="article-body">${sections}</div>
+  ${a.body ? `${figures}${limits}` : `<div class="article-body">${sections}</div>`}
   ${unknowns}
   ${glossary}
 </article>`;
@@ -284,6 +333,15 @@ function outlook(o: OutlookReportModel, mode: OutlookMode): string {
     !single && o.contrasts?.length
       ? `<h3>Uyuşmalar ve ayrışmalar</h3>${claimList(o.contrasts, 'inference', 'Karşılaştırma')}`
       : '';
+  const v4 = Boolean(o.emergingDirections);
+  const directions = o.emergingDirections?.length
+    ? `<h3>Yükselen yönler</h3><ul class="claims">${o.emergingDirections
+        .map(
+          (d) =>
+            `<li><span class="label ${d.kind === 'OBSERVATION' ? 'evidence' : 'inference'}">${DIRECTION_KIND[d.kind]}</span> ${e(d.statement)} <span class="strength">Kanıt düzeyi: ${STRENGTH[d.evidenceStrength]}</span> ${cites(d.paperKeys)}</li>`,
+        )
+        .join('')}</ul>`
+    : '';
   const none = '<p class="gap">Bu sayıda yeterli kanıt yok.</p>';
   return `<section class="outlook ${single ? 'mode-single' : 'mode-cross'}" id="outlook">
   <div class="outlook-head">
@@ -296,15 +354,16 @@ function outlook(o: OutlookReportModel, mode: OutlookMode): string {
     }</p>
   </div>
   <div class="synth"><span class="label inference">PaperMorning yorumu</span> <strong>${
-    single ? 'Bu çalışmanın değerlendirmesi:' : 'Bu sayının ortak sonucu:'
+    v4 ? 'Büyük resim:' : single ? 'Bu çalışmanın değerlendirmesi:' : 'Bu sayının ortak sonucu:'
   }</strong> ${e(o.synthesis.statement)} ${cites(o.synthesis.paperKeys)}</div>
   ${gaps}
+  ${directions}
   <h3>Kaynakların gösterdiği</h3>${claimList(o.evidence, 'evidence', 'Kaynak bulgusu')}
   ${o.inferences.length ? `<h3>PaperMorning yorumu</h3>${claimList(o.inferences, 'inference', 'Yorum / hipotez')}` : ''}
   ${contrasts}
   <h3>Akademik araştırma fırsatları</h3>${academic || none}
   <h3>Sektörel uygulama fırsatları</h3>${industry || none}
-  <h3>Gelişim ihtimali ve belirsizlik</h3>
+  <h3>${v4 ? 'Belirsizlikler ve karşı argümanlar' : 'Gelişim ihtimali ve belirsizlik'}</h3>
   <p><span class="label inference">Yorum</span> ${e(o.development.direction)}</p>
   <div class="dev-lists">
     <div><div class="box-title">Belirsizlikler</div>${list(o.development.uncertainties)}</div>
@@ -316,7 +375,10 @@ function outlook(o: OutlookReportModel, mode: OutlookMode): string {
 }
 
 function issueLine(content: IssueContentModel, kind: string): string {
-  return `Sayı ${e(content.issueNumber)} · ${e(content.issueDate)} · ${kind}`;
+  const coverage = content.edition?.coverage;
+  return `Sayı ${e(content.issueNumber)} · ${e(content.issueDate)} · ${kind}${
+    coverage ? `<br>Araştırma kapsamı: ${e(coverage.from)} – ${e(coverage.until)}` : ''
+  }`;
 }
 
 function notes(content: IssueContentModel, cls: string): string {
@@ -333,31 +395,54 @@ ${notes(content, 'briefing-notes')}
 ${article(only, 2)}`;
 }
 
-function magazine(content: IssueContentModel): string {
+function coverPage(content: IssueContentModel): string {
   const cover =
     content.articles.find((a) => a.key === content.cover.articleKey) ?? content.articles[0];
   const byKey = new Map(content.articles.map((a) => [a.key, a]));
+  const teasers = new Map(
+    content.frontPage
+      ? [content.frontPage.lead, ...content.frontPage.stories].map((s) => [s.articleKey, s.teaser])
+      : [],
+  );
+  if (content.frontPage) teasers.set('outlook', content.frontPage.outlookTeaser);
   const contents = content.toc
     .map((t) => {
       const isOutlook = t.kind === 'OUTLOOK';
       const label = isOutlook ? 'Kapanış' : (byKey.get(t.key)?.topicLabel ?? 'Araştırma');
-      return `<li${isOutlook ? ' class="contents-outlook"' : ''}><span class="c-role">${e(label)}</span><a href="#${e(t.key)}">${e(t.title)}</a></li>`;
+      const teaser = teasers.get(t.key);
+      return `<li${isOutlook ? ' class="contents-outlook"' : ''}><span class="c-role">${e(label)}</span><span><a href="#${e(t.key)}">${e(t.title)}</a>${
+        teaser ? `<span class="c-teaser">${e(teaser)}</span>` : ''
+      }</span></li>`;
     })
     .join('');
-  const main = content.articles.filter((a) => a.role !== 'BRIEF');
-  const briefs = content.articles.filter((a) => a.role === 'BRIEF');
   return `<section class="cover">
   <header class="masthead"><h1 class="brand">${e(content.publicationName)}</h1>
     <div class="issue-line">${issueLine(content, 'Kişisel bilim dergisi')}</div></header>
   <div class="cover-story">
     <div class="kicker">${e(ROLE.COVER)} · ${e(cover.topicLabel)}</div>
-    <p class="cover-headline"><a href="#${e(cover.key)}">${e(content.cover.headline)}</a></p>
-    <p class="cover-dek">${e(content.cover.dek)}</p>
+    <p class="cover-headline"><a href="#${e(cover.key)}">${e(content.frontPage?.lead.headline ?? content.cover.headline)}</a></p>
+    <p class="cover-dek">${e(content.frontPage?.lead.teaser ?? content.cover.dek)}</p>
   </div>
-  <p class="intro">${e(content.intro)}</p>
+  <p class="intro">${e(content.frontPage?.overview.statement ?? content.intro)}${content.frontPage ? ` ${cites(content.frontPage.overview.paperKeys)}` : ''}</p>
+  ${
+    content.frontPage?.figures.length
+      ? `<aside class="figures" aria-label="Sayıdan rakamlar">${content.frontPage.figures
+          .map(
+            (f) =>
+              `<div><a href="#${e(f.articleKey)}"><span class="value">${e(f.value)}</span><span class="what">${e(f.label)} ${cites([f.paperKey])}</span></a></div>`,
+          )
+          .join('')}</aside>`
+      : ''
+  }
   <nav class="contents" aria-label="Bu sayıda"><div class="box-title">Bu sayıda</div><ol>${contents}</ol></nav>
   ${notes(content, '')}
-</section>
+</section>`;
+}
+
+function magazine(content: IssueContentModel): string {
+  const main = content.articles.filter((a) => a.role !== 'BRIEF');
+  const briefs = content.articles.filter((a) => a.role === 'BRIEF');
+  return `${coverPage(content)}
 ${main.map((a) => article(a, 2)).join('\n')}
 ${
   briefs.length
@@ -368,8 +453,36 @@ ${
 }`;
 }
 
+function sheet(slots: string[], half = false): string {
+  return `<div class="print-sheet${half ? ' half-sheet' : ''}">${slots
+    .map((slot) => `<div class="print-slot"><div class="slot-content">${slot}</div></div>`)
+    .join('')}</div>`;
+}
+
+function formattedEdition(content: IssueContentModel, banner: string): string {
+  if (content.articles.length === 1) return sheet([banner + briefing(content)]);
+
+  const pages = [sheet([banner + coverPage(content)])];
+  let halfPage: string[] = [];
+  for (const a of content.articles) {
+    if (a.format === 'HALF_PAGE') {
+      halfPage.push(article(a, 2));
+      if (halfPage.length === 2) {
+        pages.push(sheet(halfPage, true));
+        halfPage = [];
+      }
+      continue;
+    }
+    if (halfPage.length) pages.push(sheet(halfPage, true));
+    halfPage = [];
+    pages.push(sheet([article(a, 2)]));
+  }
+  if (halfPage.length) pages.push(sheet(halfPage, true));
+  return pages.join('\n');
+}
+
 /**
- * Deterministic print HTML for one frozen issue snapshot (schema v1 and v2). All text is escaped,
+ * Deterministic print HTML for one frozen issue snapshot (schemas 1–3). All text is escaped,
  * only http(s) links are emitted, and nothing references external resources (no fonts, images or
  * scripts).
  */
@@ -378,6 +491,7 @@ export function renderIssueHtml(
   options: RenderIssueOptions = {},
 ): string {
   const single = content.articles.length === 1;
+  const formatted = content.articles.length > 0 && content.articles.every((a) => a.format);
   const mode: OutlookMode = content.outlook.mode ?? (single ? 'SINGLE_STUDY' : 'CROSS_STUDY');
   const banner = options.preview
     ? `<div class="preview-banner" role="note">${e(options.preview.note)}</div>`
@@ -387,9 +501,8 @@ export function renderIssueHtml(
 <meta name="generator" content="PaperMorning ${ISSUE_TEMPLATE_VERSION}">
 <title>${e(content.publicationName)} — Sayı ${e(content.issueNumber)} — ${e(content.issueDate)}</title>
 <style>${CSS}</style></head>
-<body class="${single ? 'briefing' : 'magazine'}">
-${banner}
-${single ? briefing(content) : magazine(content)}
+<body class="${single ? 'briefing' : 'magazine'}${formatted ? ' formatted' : ''}">
+${formatted ? formattedEdition(content, banner) : banner + (single ? briefing(content) : magazine(content))}
 ${outlook(content.outlook, mode)}
 </body></html>`;
 }

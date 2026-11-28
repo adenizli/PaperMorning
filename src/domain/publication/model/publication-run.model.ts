@@ -1,4 +1,5 @@
 import type { KnowledgeLevel, TopicPriority } from '../../account';
+import type { ArticleFormat } from './article-variant.model';
 import type { ArticleRole } from './issue-content.model';
 import type { OutlookReportModel } from './outlook-report.model';
 
@@ -16,6 +17,16 @@ export enum PublicationStage {
   READY = 'READY',
 }
 
+/** Deterministic editorial scores (0..1), kept in the checkpoint for transparency. */
+export interface EditorialScores {
+  relevance: number;
+  significance: number;
+  recency: number;
+  novelty: number;
+  priorityWeight: number;
+  total: number;
+}
+
 export interface SelectedArticle {
   analysisId: string;
   paperId: string;
@@ -23,6 +34,14 @@ export interface SelectedArticle {
   role: ArticleRole;
   priority: TopicPriority;
   knowledgeLevel: KnowledgeLevel;
+  /** Absent in checkpoints written before article-v4: derived from the role. */
+  format?: ArticleFormat;
+  scores?: EditorialScores;
+}
+
+/** COVER/FEATURE were full articles, BRIEF the short ones (pre-v4 checkpoints). */
+export function formatOf(selection: SelectedArticle): ArticleFormat {
+  return selection.format ?? (selection.role === 'BRIEF' ? 'HALF_PAGE' : 'FULL_PAGE');
 }
 
 /** Persisted checkpoints: a restarted run resumes here instead of repeating paid work. */
