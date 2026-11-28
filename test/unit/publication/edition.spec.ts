@@ -238,7 +238,7 @@ describe('editorial selection: a newspaper edition, not a ranked list', () => {
   });
 });
 
-describe('article-v5: FULL_PAGE and HALF_PAGE', () => {
+describe('article-v6: FULL_PAGE and HALF_PAGE', () => {
   const view = paper();
   const sources = groundingSourcesOf(view);
 
@@ -302,7 +302,7 @@ describe('article-v5: FULL_PAGE and HALF_PAGE', () => {
     const full = writer.fingerprintFor(view, 'tr', KnowledgeLevel.BEGINNER, 'FULL_PAGE');
     const half = writer.fingerprintFor(view, 'tr', KnowledgeLevel.BEGINNER, 'HALF_PAGE');
     expect(full).not.toBe(half);
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v5');
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v6');
     expect(buildArticlePrompt(view, KnowledgeLevel.BEGINNER, 'HALF_PAGE')).toMatch(
       /^Biçim: HALF_PAGE \(yarım sayfa, toplam en fazla 220 kelime/,
     );
@@ -429,7 +429,7 @@ describe('issue snapshot v3: front page, edition and backward compatibility', ()
 
   it('builds the front page only from selected articles, with coverage window and cadence', () => {
     const content = build();
-    expect(content.schemaVersion).toBe(3);
+    expect(content.schemaVersion).toBe(4);
     expect(content.edition).toEqual({
       number: 3,
       coverage: { from: '2026-11-22', until: '2026-11-29' },

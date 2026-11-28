@@ -27,36 +27,52 @@ export class PublicationRunRepositoryService {
    * retryable, under the attempt limit and after its back-off; an expired RUNNING lease
    * (crashed process) is taken over and resumes from its persisted stage. Every claim gets a
    * fresh fencing token; the previous owner can no longer checkpoint, complete or fail the run.
+   *
+   * `writerVersion` (the article prompt version) is stamped into the checkpoint on every claim.
+   * A retryable run that used up its attempts under an OLDER version is claimable once more with
+   * a fresh attempt count: the new version can change the outcome, and the run resumes from its
+   * checkpoint (selection, finished articles) instead of being reset by hand. Non-retryable runs
+   * and runs exhausted under the current version stay FAILED.
    */
   async claim(
     userId: string,
     issueDate: string,
     leaseSeconds: number,
     maxAttempts: number,
+    writerVersion = '',
   ): Promise<PublicationRunClaim> {
     const rows: { id: string; claim_token: string }[] = await this.repo.query(
       `INSERT INTO publication_run
-         (user_id, issue_date, status, stage, attempt_count, lease_expires_at, claim_token)
+         (user_id, issue_date, status, stage, attempt_count, lease_expires_at, claim_token,
+          checkpoint)
        VALUES ($1, $2, 'RUNNING', 'SELECTING', 1, now() + make_interval(secs => $3),
-               gen_random_uuid())
+               gen_random_uuid(), jsonb_build_object('writerVersion', $5::text))
        ON CONFLICT (user_id, issue_date) DO UPDATE
          SET status = 'RUNNING',
-             attempt_count = publication_run.attempt_count + 1,
+             attempt_count = CASE
+               WHEN publication_run.status = 'FAILED' AND publication_run.attempt_count >= $4
+               THEN 1 ELSE publication_run.attempt_count + 1 END,
+             checkpoint = jsonb_set(coalesce(publication_run.checkpoint, '{}'::jsonb),
+                                    '{writerVersion}', to_jsonb($5::text)),
              lease_expires_at = EXCLUDED.lease_expires_at,
              claim_token = EXCLUDED.claim_token,
              updated_at = now()
        WHERE (publication_run.status = 'FAILED' AND publication_run.retryable
-               AND publication_run.attempt_count < $4
+               AND (publication_run.attempt_count < $4
+                    OR coalesce(publication_run.checkpoint->>'writerVersion', '') <> $5)
                AND (publication_run.next_attempt_at IS NULL OR publication_run.next_attempt_at <= now()))
           OR (publication_run.status = 'RUNNING' AND publication_run.lease_expires_at < now())
        RETURNING id, claim_token`,
-      [userId, issueDate, leaseSeconds, maxAttempts],
+      [userId, issueDate, leaseSeconds, maxAttempts, writerVersion],
     );
     const run = toModel(await this.repo.findOneByOrFail({ userId, issueDate }));
     if (rows.length > 0) return { outcome: 'CLAIMED', run, claimToken: rows[0].claim_token };
     if (run.status === PublicationRunStatus.COMPLETED) return { outcome: 'COMPLETED', run };
     if (run.status === PublicationRunStatus.RUNNING) return { outcome: 'BUSY', run };
-    if (!run.retryable || run.attemptCount >= maxAttempts) return { outcome: 'EXHAUSTED', run };
+    const rearmable = (run.checkpoint.writerVersion ?? '') !== writerVersion;
+    if (!run.retryable || (run.attemptCount >= maxAttempts && !rearmable)) {
+      return { outcome: 'EXHAUSTED', run };
+    }
     return { outcome: 'BACKOFF', run };
   }
 

@@ -647,7 +647,10 @@ export function validateOutlook(
     );
   }
   if (papers.some((p) => p.view.coverage === ContentCoverage.ABSTRACT_ONLY)) {
-    const [overreach] = findStudyScopeAbsenceClaims(outlookTexts(report));
+    // Only an explicit negative in these abstracts can license a study-scope negative.
+    const [overreach] = findStudyScopeAbsenceClaims(outlookTexts(report), {
+      evidence: statementSource,
+    });
     if (overreach) {
       fail(
         `absence in an abstract stated as absence in the study (write "özette ..."): "${overreach.slice(0, 200)}"`,

@@ -136,6 +136,13 @@ jobs:
           head -c 5 smoke.pdf | grep -q '%PDF-'
           ls -l smoke.pdf
 
+      - name: Full-text extraction smoke inside the hardened container (pdf.js worker; no network)
+        run: |
+          docker compose run --rm --no-deps -T server node dist/bootstrap/cli.js evidence:smoke > evidence.json
+          cat evidence.json
+          grep -q '"outcome": "OK"' evidence.json
+          grep -q '"network": false' evidence.json
+
       - name: An explicit PDF_CHROMIUM_SANDBOX=true inside the container is refused at startup
         run: |
           set +e

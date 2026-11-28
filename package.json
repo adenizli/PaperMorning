@@ -38,6 +38,7 @@
     "fast-xml-parser": "^5.12.1",
     "luxon": "^3.7.2",
     "nodemailer": "^10.6.1",
+    "pdfjs-dist": "5.4.296",
     "pg": "^8.23.1",
     "playwright": "^1.65.1",
     "reflect-metadata": "^0.2.2",

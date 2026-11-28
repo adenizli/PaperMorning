@@ -1,4 +1,5 @@
 import type { KnowledgeLevel, TopicPriority } from '../../account';
+import type { EvidencePack } from '../../research';
 import type { ArticleFormat } from './article-variant.model';
 import type { ArticleRole } from './issue-content.model';
 import type { OutlookReportModel } from './outlook-report.model';
@@ -44,11 +45,36 @@ export function formatOf(selection: SelectedArticle): ArticleFormat {
   return selection.format ?? (selection.role === 'BRIEF' ? 'HALF_PAGE' : 'FULL_PAGE');
 }
 
+/**
+ * Evidence decision for one selected article (article-v6). Kept in the checkpoint so a resumed
+ * run writes with exactly the same passages (no new download, no different excerpts).
+ */
+export interface EvidenceDecision {
+  status: 'ATTACHED' | 'NONE';
+  /** Deterministic gaps that called for full text (empty: the abstract was sufficient). */
+  gaps: string[];
+  /** Why nothing was attached (no gap, not prioritised, unavailable, limits, budget). */
+  reason?: string;
+  /**
+   * Retrieval was attempted for this edition (successful or not). Counts against the edition's
+   * paper limit for every later attempt of the run and is never attempted again.
+   */
+  attempted?: boolean;
+  pack?: EvidencePack;
+}
+
 /** Persisted checkpoints: a restarted run resumes here instead of repeating paid work. */
 export interface PublicationCheckpoint {
   selection?: SelectedArticle[];
   variantIds?: Record<string, string>;
   outlook?: OutlookReportModel;
+  /** Per analysisId; absent in checkpoints written before article-v6 (planned on resume). */
+  evidence?: Record<string, EvidenceDecision>;
+  /**
+   * Article prompt version of the latest claim. A retryable run that exhausted its attempts under
+   * an older version gets a fresh attempt budget once, when a new version can change the outcome.
+   */
+  writerVersion?: string;
 }
 
 export interface PublicationRunModel {

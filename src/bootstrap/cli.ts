@@ -17,7 +17,14 @@ import { OperationsService } from '../domain/publication/service/operations.serv
 import { IssueService } from '../domain/publication/service/issue.service';
 import { describePublicationStatus } from '../domain/publication/service/publication-status';
 import { PublicationService } from '../domain/publication/service/publication.service';
-import { ResearchRunStatus } from '../domain/research';
+import { PaperEvidenceService, ResearchQueryService, ResearchRunStatus } from '../domain/research';
+import { KnowledgeLevel } from '../domain/account';
+import {
+  ARTICLE_PROMPT_VERSION,
+  ArticleWritingService,
+  checkArticleText,
+} from '../domain/publication/service/article-writing.service';
+import { evidenceGaps, evidenceRequestFor } from '../domain/publication/service/evidence-planner';
 import { ResearchService } from '../domain/research/service/research.service';
 import { LlmService, startOfUtcDay } from '../service/llm/llm.service';
 import { ISSUE_TEMPLATE_VERSION } from '../service/pdf/issue-html.template';
@@ -25,6 +32,7 @@ import { MailService } from '../service/mail/mail.service';
 import { describeSandbox } from '../service/pdf/pdf.service';
 import { CliResult, envelope, EXIT, exitCodeFor, UsageError } from './cli-outcome';
 import { isSingleAddress, MAIL_TEST_ATTACHMENT, mailTestMessage } from './mail-test';
+import { runEvidenceSmoke } from './evidence-smoke';
 import { runPdfSmoke } from './pdf-smoke';
 
 /**
@@ -46,6 +54,9 @@ import { runPdfSmoke } from './pdf-smoke';
  *   mail:verify                                                   (SMTP connect + TLS + AUTH; sends nothing)
  *   mail:test --to <address>                                      (one synthetic test email; no DB writes)
  *   pdf:smoke [--snapshot <issue.json>] [--out <file.pdf>|-]      (no database: real Chromium render)
+ *   evidence:smoke                                                (no database, no network: PDF parse + selection)
+ *   evidence:inspect --analysis <id> [--level BEGINNER] [--fetch] (gaps, cache; --fetch downloads, no Claude)
+ *   article:check --analysis <id> --text "<sentence>"             (read-only: deterministic checks, no Claude)
  */
 type Args = Record<string, string | undefined>;
 type Command = (app: INestApplicationContext, args: Args) => Promise<CliResult>;
@@ -286,6 +297,77 @@ export const cliCommands: Record<string, Command> = {
       messagesSent: 0,
     };
   },
+  'evidence:inspect': async (app, args) => {
+    if (!args.analysis) throw new UsageError('--analysis <analysisId> is required');
+    const [view] = await app
+      .get(ResearchQueryService)
+      .getByAnalysisIds([args.analysis], [...SUPPORTED_TOPIC_KEYS]);
+    if (!view) return { outcome: 'FAILED', error: 'No current completed analysis with this id' };
+    const level = (args.level ?? KnowledgeLevel.BEGINNER) as KnowledgeLevel;
+    if (!Object.values(KnowledgeLevel).includes(level)) {
+      throw new UsageError(`--level must be one of ${Object.values(KnowledgeLevel).join(', ')}`);
+    }
+    const config = app.get(AppConfig);
+    const evidence = app.get(PaperEvidenceService);
+    const issues = await app.get(ArticleWritingService).priorIssues(view, 'tr', level);
+    const gaps = evidenceGaps(view, issues);
+    const request = evidenceRequestFor(view, gaps, issues, config.evidence.maxTokensPerArticle);
+    let selection: unknown = null;
+    if (args.fetch) {
+      // Explicit operator action: works before EVIDENCE_RETRIEVAL_ENABLED is turned on.
+      const result = await evidence.getEvidence(view, request, { force: true });
+      selection =
+        result.status === 'ATTACHED'
+          ? {
+              status: result.status,
+              fingerprint: result.pack.fingerprint,
+              sourceUrl: result.pack.sourceUrl,
+              tokens: result.pack.tokens,
+              documentTruncated: result.pack.documentTruncated,
+              excerpts: result.pack.excerpts.map((e) => ({
+                ref: e.ref,
+                section: e.section,
+                kind: e.sectionKind,
+                page: e.page,
+                tokens: e.tokens,
+                preview: e.text.slice(0, 160),
+              })),
+            }
+          : result;
+    }
+    return {
+      outcome: 'OK',
+      analysisId: view.analysisId,
+      paperVersionId: view.paperVersionId,
+      title: view.title,
+      retrievalEnabled: config.evidence.enabled,
+      gaps,
+      priorIssues: issues,
+      request: { ...request, terms: request.terms.length },
+      cached: await evidence.describe(view.paperVersionId),
+      selection,
+      llmCalls: 0,
+    };
+  },
+  'article:check': async (app, args) => {
+    if (!args.analysis || !args.text) {
+      throw new UsageError('--analysis <analysisId> and --text "<sentence>" are required');
+    }
+    const [view] = await app
+      .get(ResearchQueryService)
+      .getByAnalysisIds([args.analysis], [...SUPPORTED_TOPIC_KEYS]);
+    if (!view) return { outcome: 'FAILED', error: 'No current completed analysis with this id' };
+    const problems = checkArticleText(view, [args.text]);
+    return {
+      outcome: 'OK',
+      analysisId: view.analysisId,
+      coverage: view.coverage,
+      text: args.text,
+      accepted: problems.length === 0,
+      problems,
+      llmCalls: 0,
+    };
+  },
   'mail:test': async (app, args) => {
     if (!isSingleAddress(args.to)) {
       throw new UsageError('--to <address> is required: exactly one explicit recipient');
@@ -335,6 +417,13 @@ export function systemCheck(config: AppConfig, enabledInServer = config.schedule
       models: config.llm.models,
     },
     pdf: { template: ISSUE_TEMPLATE_VERSION, sandbox: describeSandbox(config) },
+    evidence: {
+      retrievalEnabled: config.evidence.enabled,
+      maxPapersPerEdition: config.evidence.maxPapersPerEdition,
+      maxTokensPerArticle: config.evidence.maxTokensPerArticle,
+      maxTokensPerEdition: config.evidence.maxTokensPerEdition,
+      articlePromptVersion: ARTICLE_PROMPT_VERSION,
+    },
     publicBaseUrlConfigured: Boolean(config.publication.publicBaseUrl),
   };
 }
@@ -425,7 +514,7 @@ function print(command: string, result: CliResult, stream: NodeJS.WriteStream = 
 
 async function main(): Promise<void> {
   const { command, args } = parseArgs(process.argv.slice(2));
-  const known = [...Object.keys(cliCommands), 'pdf:smoke'];
+  const known = [...Object.keys(cliCommands), 'pdf:smoke', 'evidence:smoke'];
   if (!command || !known.includes(command)) {
     process.stderr.write(`Usage: npm run cli -- <${known.join('|')}> [--options]\n`);
     print(command ?? '', { outcome: 'USAGE_ERROR', error: `Unknown command ${command ?? ''}` });
@@ -435,6 +524,17 @@ async function main(): Promise<void> {
   // A binary PDF on stdout moves the JSON summary to stderr.
   const resultStream = args.out === '-' ? process.stderr : process.stdout;
 
+  if (command === 'evidence:smoke') {
+    let config: AppConfig;
+    try {
+      config = loadAppConfig(process.env);
+    } catch (error) {
+      print(command, { outcome: 'ERROR', error: (error as Error).message }, resultStream);
+      return;
+    }
+    print(command, await runEvidenceSmoke(config), resultStream);
+    return;
+  }
   if (command === 'pdf:smoke') {
     // No database, no Nest context: proves Chromium works in this environment.
     let config: AppConfig;

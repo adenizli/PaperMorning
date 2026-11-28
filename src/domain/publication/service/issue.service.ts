@@ -91,8 +91,18 @@ export class IssueService {
           publishedAt: view.publishedAt,
           venue: view.venue,
           publicationStatus: view.publicationStatus,
-          coverage: view.coverage,
+          // What THIS article was written from (abstract, or abstract + selected passages).
+          coverage: variant.coverage ?? view.coverage,
           references: view.sourceReferences,
+          ...(content && isEditorialContent(content) && content.evidence
+            ? {
+                excerpts: content.evidence.excerpts.map(({ ref, section, page }) => ({
+                  ref,
+                  section,
+                  page,
+                })),
+              }
+            : {}),
         },
         provenance: {
           analysisId: view.analysisId,
@@ -139,7 +149,12 @@ export class IssueService {
     const notes = [
       "Ufuk Raporu'ndaki yorum ve öneriler PaperMorning'in çıkarımıdır; kaynakların gösterdiği bulgulardan ayrı etiketlenmiştir.",
     ];
-    if (articles.some((a) => a.source.coverage === ContentCoverage.ABSTRACT_ONLY)) {
+    if (articles.some((a) => a.source.coverage === ContentCoverage.ABSTRACT_AND_EXCERPTS)) {
+      notes.unshift(
+        'Kaynak kartında “Özet ve seçilmiş tam metin bölümleri” yazan makalelerde, açık erişimli tam metinden otomatik seçilen birkaç bölüm de kullanıldı; makalelerin tamamı incelenmedi ve bu bölümlerde geçmeyen bir bilgi makalede olmadığı anlamına gelmez.',
+      );
+    }
+    if (articles.some((a) => a.source.coverage !== ContentCoverage.FULL_TEXT)) {
       notes.unshift(
         'Bu sayıdaki analizler yalnızca makale özetlerine ve yayın bilgilerine dayanır; tam metinler incelenmedi.',
       );

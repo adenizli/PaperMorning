@@ -1,3 +1,4 @@
+import { ARTICLE_PROMPT_VERSION } from '../../src/domain/publication/service/article-writing.service';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -119,12 +120,24 @@ describe('publication:status next-step rules (same as the run claim)', () => {
     });
   });
 
-  it('non-retryable or exhausted -> manual', () => {
+  it('non-retryable or exhausted under the current article version -> manual', () => {
     expect(status(run({ retryable: false })).next.action).toBe('MANUAL');
-    expect(status(run({ attemptCount: 5 })).next).toMatchObject({
+    const current = { writerVersion: ARTICLE_PROMPT_VERSION };
+    expect(status(run({ attemptCount: 5, checkpoint: current })).next).toMatchObject({
       action: 'MANUAL',
       reason: 'Attempts exhausted (5/5)',
     });
+  });
+
+  it('exhausted under an older article version -> one fresh attempt budget, checkpoint kept', () => {
+    // The 2026-11-29 run: attempts spent under article-v5 (no writerVersion recorded yet).
+    expect(status(run({ attemptCount: 5, checkpoint: {} })).next).toMatchObject({
+      action: 'PREPARE',
+      reason: expect.stringContaining(`${ARTICLE_PROMPT_VERSION} starts a fresh attempt budget`),
+    });
+    expect(status(run({ attemptCount: 5, retryable: false, checkpoint: {} })).next.action).toBe(
+      'MANUAL',
+    );
   });
 
   it('running -> wait for the lease, or take over after it expired', () => {

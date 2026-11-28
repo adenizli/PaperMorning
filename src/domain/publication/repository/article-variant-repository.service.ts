@@ -75,6 +75,27 @@ export class ArticleVariantRepositoryService {
     }));
   }
 
+  /**
+   * The most recent rejected article for this analysis/language/level under ANY prompt version:
+   * its (our own, bounded) validation message becomes feedback for the next attempt, so a run
+   * resumed after a prompt upgrade still learns from the rejection it already paid for.
+   */
+  async findLatestValidationFailure(
+    analysisId: string,
+    language: string,
+    knowledgeLevel: string,
+  ): Promise<{ errorKind: string | null; errorMessage: string | null } | null> {
+    const rows: { error_kind: string | null; error_message: string | null }[] =
+      await this.repo.query(
+        `SELECT error_kind, error_message FROM article_variant
+        WHERE analysis_id = $1 AND language = $2 AND knowledge_level = $3
+          AND status = 'FAILED' AND error_kind = 'VALIDATION_FAILED'
+        ORDER BY updated_at DESC LIMIT 1`,
+        [analysisId, language, knowledgeLevel],
+      );
+    return rows[0] ? { errorKind: rows[0].error_kind, errorMessage: rows[0].error_message } : null;
+  }
+
   async findById(id: string): Promise<ArticleVariantModel | null> {
     const entity = await this.repo.findOneBy({ id });
     return entity ? toModel(entity) : null;

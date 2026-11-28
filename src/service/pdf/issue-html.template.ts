@@ -219,6 +219,15 @@ a { color: var(--green); text-decoration: none; }
 .next { background: var(--sage); border-left: 2pt solid var(--green); padding: 2.5mm 3.5mm; break-inside: avoid; }
 `;
 
+/** The full-text passages an article was written with (section and page), if any. */
+function inspected(a: IssueArticle): string {
+  if (!a.source.excerpts?.length) return '';
+  const parts = a.source.excerpts.map((x) =>
+    [x.section, x.page ? `s. ${x.page}` : null].filter(Boolean).join(', '),
+  );
+  return `<p>İncelenen bölümler: ${e([...new Set(parts.filter(Boolean))].join(' · '))}</p>`;
+}
+
 function sourceCard(a: IssueArticle): string {
   const authors =
     a.source.authors.slice(0, 6).join(', ') + (a.source.authors.length > 6 ? ' ve diğerleri' : '');
@@ -230,10 +239,12 @@ function sourceCard(a: IssueArticle): string {
     <div class="badges"><span class="badge">${e(STATUS[a.source.publicationStatus])}</span>${
       a.source.coverage === ContentCoverage.ABSTRACT_ONLY
         ? '<span class="badge">Yalnızca özete dayalı analiz</span>'
-        : ''
+        : a.source.coverage === ContentCoverage.ABSTRACT_AND_EXCERPTS
+          ? '<span class="badge">Özet ve seçilmiş tam metin bölümleri</span>'
+          : ''
     }</div>
     <p><strong class="sans">Kaynak:</strong> ${e(a.source.title)}</p>
-    <p>${meta.join(' · ')}</p>
+    <p>${meta.join(' · ')}</p>${inspected(a)}
     <ul>${refs}</ul>
   </aside>`;
 }
@@ -251,7 +262,9 @@ function article(a: IssueArticle, level: 2 | 3): string {
   const unknownsTitle =
     a.source.coverage === ContentCoverage.ABSTRACT_ONLY
       ? 'Özette belirtilmeyenler'
-      : 'Makalede belirtilmeyenler';
+      : a.source.coverage === ContentCoverage.ABSTRACT_AND_EXCERPTS
+        ? 'Okunan bölümlerde belirtilmeyenler'
+        : 'Makalede belirtilmeyenler';
   const unknowns = a.notReported?.length
     ? `<aside class="unknowns" aria-label="${unknownsTitle}"><div class="box-title">${unknownsTitle}</div>${list(a.notReported)}</aside>`
     : '';
