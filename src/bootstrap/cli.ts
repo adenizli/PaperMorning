@@ -106,6 +106,18 @@ export const cliCommands: Record<string, Command> = {
       issueId: issue?.id ?? null,
       issueStatus: issue?.status ?? null,
       stage: run?.stage ?? null,
+      // The edition at a glance (formats decided by the editorial selection).
+      edition: issue
+        ? {
+            coverage: issue.content.edition?.coverage ?? null,
+            articles: issue.content.articles.map((a) => ({
+              key: a.key,
+              paperKey: a.paperKey,
+              format: a.format ?? null,
+              headline: a.headline,
+            })),
+          }
+        : null,
       // Kept for backward compatibility with earlier scripts.
       attempts: run?.attemptCount ?? null,
       retry: run

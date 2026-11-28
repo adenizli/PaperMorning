@@ -78,11 +78,12 @@ function view(overrides: Partial<ResearchPaperView> = {}): ResearchPaperView {
   };
 }
 
-function articleWith(evidenceBody: string, extra: Record<string, unknown> = {}) {
-  const data = cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor');
-  (data.sections as { key: string; body: string }[]).find((s) => s.key === 'evidence')!.body =
-    evidenceBody;
-  return { ...data, ...extra };
+function articleWith(findings: string, extra: Record<string, unknown> = {}) {
+  return {
+    ...cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor'),
+    findings,
+    ...extra,
+  };
 }
 
 const REPORTED =
@@ -90,13 +91,13 @@ const REPORTED =
 
 describe('article-v2 evidence grounding (first issue regression: 9 of 10 combinations)', () => {
   it('is a new prompt/schema version, so article-v1 variants are never reused', () => {
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v3');
-    expect(ARTICLE_SCHEMA_VERSION).toBe(2);
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v4');
+    expect(ARTICLE_SCHEMA_VERSION).toBe(3);
   });
 
   it('instructs reported / unknown / interpretation separation with the actual example', () => {
-    expect(ARTICLE_SYSTEM_PROMPT).toContain('Makalenin bildirdiği');
-    expect(ARTICLE_SYSTEM_PROMPT).toContain('Bilinmeyen');
+    expect(ARTICLE_SYSTEM_PROMPT).toContain('makalenin bildirdiği');
+    expect(ARTICLE_SYSTEM_PROMPT).toContain('bilinmeyen');
     expect(ARTICLE_SYSTEM_PROMPT).toContain("PaperMorning'in yorumu");
     expect(ARTICLE_SYSTEM_PROMPT).toContain('onuncu kombinasyonda iyileşme olmadı');
     expect(ARTICLE_SYSTEM_PROMPT).toContain('Kalan bir kombinasyonun sonucu özette belirtilmiyor');
@@ -136,8 +137,8 @@ describe('article-v2 evidence grounding (first issue regression: 9 of 10 combina
       }),
       groundingSourcesOf(view()),
     );
-    expect(content.notReported).toHaveLength(4);
-    expect(content.notReported![0]).toBe('Kalan bir kombinasyonun sonucu özette belirtilmiyor.');
+    expect(content.notReported).toHaveLength(3); // FULL_PAGE keeps at most three
+    expect(content.notReported[0]).toBe('Kalan bir kombinasyonun sonucu özette belirtilmiyor.');
   });
 
   it('also catches the inference inside the "not reported" list itself', () => {
@@ -208,18 +209,17 @@ describe('analysis validation catches the same error for newly written analyses'
 describe('article-v3 / outlook-v3: scope of absence for abstract-only sources', () => {
   const PUBLISHED = 'Simülasyondan gerçek robota aktarım bu çalışmada ele alınmıyor.';
   const CORRECT = 'Simülasyondan gerçek robota aktarım özette ele alınmıyor.';
-  const withLimits = (body: string) => {
-    const data = cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor');
-    (data.sections as { key: string; body: string }[]).find((s) => s.key === 'limits')!.body = body;
-    return data;
-  };
+  const withLimits = (limitations: string) => ({
+    ...cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor'),
+    limitations,
+  });
 
   it('instructs the distinction with the published sentence as the counter-example', () => {
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v3');
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v4');
     expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${PUBLISHED}" yanlış`);
     expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${CORRECT}" doğru`);
-    expect(ARTICLE_SYSTEM_PROMPT).toContain('Hipotez');
-    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v3');
+    expect(ARTICLE_SYSTEM_PROMPT).toContain('hipotez');
+    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v4');
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('özette ele alınmıyor');
   });
 
@@ -321,7 +321,14 @@ describe('article-v3 / outlook-v3: scope of absence for abstract-only sources', 
   });
 
   it('outlook-v3 asks for relationships, agreements, disagreements and gaps without consensus', () => {
-    for (const phrase of ['"İlişki:"', '"Uyuşma:"', '"Ayrışma:"', '"Boşluk:"', 'Uzlaşı uydurma']) {
+    for (const phrase of [
+      '"İlişki:"',
+      '"Uyuşma:"',
+      '"Ayrışma:"',
+      '"Boşluk:"',
+      'ilişki uydurma',
+      'genel uzlaşısını',
+    ]) {
       expect(OUTLOOK_SYSTEM_PROMPT).toContain(phrase);
     }
   });
@@ -389,7 +396,7 @@ describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () =>
       articleWith(ROLLOUTS_ARTICLE_TR),
       groundingSourcesOf(rollouts()),
     );
-    expect(content.sections.find((s) => s.key === 'evidence')!.body).toBe(ROLLOUTS_ARTICLE_TR);
+    expect(content.findings).toBe(ROLLOUTS_ARTICLE_TR);
   });
 
   it('article: a standalone "470" is a different quantity and is rejected with its location', () => {
@@ -406,7 +413,7 @@ describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () =>
     }
     expect(message).toBe(
       'Article output invalid: numbers not present in the analysis/abstract: 470 ' +
-        '[sections[evidence].body: "Yazarlar 470 deneme koşusunu değerlendiriyor."]',
+        '[findings: "Yazarlar 470 deneme koşusunu değerlendiriyor."]',
     );
   });
 
@@ -418,7 +425,7 @@ describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () =>
     );
     expect(() =>
       validateArticle(articleWith('Konum hatası %75 azaldı.'), groundingSourcesOf(view())),
-    ).toThrow(/numbers not present.*: 75 \[sections\[evidence\]\.body/);
+    ).toThrow(/numbers not present.*: 75 \[findings/);
     expect(() =>
       validateArticle(articleWith('Konum hatası %15–60 azaldı.'), groundingSourcesOf(view())),
     ).not.toThrow();
@@ -482,19 +489,17 @@ describe('dimension vs billion: the 2026-11-28 retry failure ("3B" = üç boyutl
         openQuestions: [],
       },
     });
-  const withProblem = (body: string) => {
-    const data = cannedArticle('Dil modelleri kavramada zorlanıyor');
-    (data.sections as { key: string; body: string }[]).find((s) => s.key === 'problem')!.body =
-      body;
-    return data;
-  };
+  const withProblem = (context: string) => ({
+    ...cannedArticle('Dil modelleri kavramada zorlanıyor'),
+    context,
+  });
 
   it('accepts the exact production sentence when the source says "3D gripper poses"', () => {
     const content = validateArticle(
       withProblem(GRIPPER_PROBLEM_TR),
       groundingSourcesOf(gripper(GRIPPER_ABSTRACT)),
     );
-    expect(content.sections.find((s) => s.key === 'problem')!.body).toBe(GRIPPER_PROBLEM_TR);
+    expect(content.context).toBe(GRIPPER_PROBLEM_TR);
   });
 
   it('still rejects "3B" when the source has no 3D evidence, with field and context', () => {
@@ -503,7 +508,7 @@ describe('dimension vs billion: the 2026-11-28 retry failure ("3B" = üç boyutl
     sources.numbers = sources.numbers.replace(/3D /g, ''); // the analysis says 3D as well
     expect(() => validateArticle(withProblem(GRIPPER_PROBLEM_TR), sources)).toThrow(
       'Article output invalid: numbers not present in the analysis/abstract: 3B ' +
-        '[sections[problem].body: "…eri, genişletilmiş akıl yürütmeyle bile 3B gripper pozlarını zayıf tahmin ediyor."]',
+        '[context: "…eri, genişletilmiş akıl yürütmeyle bile 3B gripper pozlarını zayıf tahmin ediyor."]',
     );
   });
 
@@ -513,7 +518,7 @@ describe('dimension vs billion: the 2026-11-28 retry failure ("3B" = üç boyutl
         withProblem('Model 3B parametreye sahip.'),
         groundingSourcesOf(gripper(GRIPPER_ABSTRACT)),
       ),
-    ).toThrow(/numbers not present in the analysis\/abstract: 3B \[sections\[problem\]\.body/);
+    ).toThrow(/numbers not present in the analysis\/abstract: 3B \[context/);
   });
 });
 
@@ -527,8 +532,8 @@ describe('outlook-v2: single-study vs cross-study', () => {
   const claim = (statement: string, paperKeys: string[]) => ({ statement, paperKeys });
 
   it('is a new prompt/schema version with explicit single and multi-paper instructions', () => {
-    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v3');
-    expect(OUTLOOK_SCHEMA_VERSION).toBe(2);
+    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v4');
+    expect(OUTLOOK_SCHEMA_VERSION).toBe(3);
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('MOD: TEK_ÇALIŞMA');
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('MOD: ÇOKLU_ÇALIŞMA');
     expect(OUTLOOK_SYSTEM_PROMPT).toMatch(/"Eğilim", "uzlaşı"/);

@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import {
-  ArticleContent,
+  VariantContent,
   ArticleVariantModel,
   GenerationStatus,
 } from '../model/article-variant.model';
@@ -138,7 +138,7 @@ export class ArticleVariantRepositoryService {
     id: string,
     claimToken: string,
     result: {
-      content: ArticleContent;
+      content: VariantContent;
       model: string;
       inputTokens: number;
       outputTokens: number;

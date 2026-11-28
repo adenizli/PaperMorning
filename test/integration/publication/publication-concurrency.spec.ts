@@ -173,7 +173,7 @@ describe('Publication concurrency (PostgreSQL)', () => {
         if (n === 1 && lateError) throw lateError;
       };
       const writer = app.get(ArticleWritingService);
-      const stale = writer.getOrWrite(view, 'tr', BEGINNER, { waitMs: 0 });
+      const stale = writer.getOrWrite(view, 'tr', BEGINNER, 'FULL_PAGE', { waitMs: 0 });
       await waitUntil(() => calls('ARTICLE') === 1);
       await expire('article_variant');
       const current = writer.getOrWrite(view, 'tr', BEGINNER);

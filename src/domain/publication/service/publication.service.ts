@@ -2,7 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import { LeaseHeartbeat } from '../../../common/persistence/lease-heartbeat';
 import { AppConfig } from '../../../config/app.config';
-import { PreferenceService, ReaderProfileModel, TopicPriority } from '../../account';
+import {
+  KnowledgeLevel,
+  PreferenceService,
+  ReaderProfileModel,
+  TopicPriority,
+} from '../../account';
+import { LlmService } from '../../../service/llm/llm.service';
 import { ResearchQueryService, ResearchRunStatus, ResearchService } from '../../research';
 import type { ResearchPaperView } from '../../research';
 import { shiftDate } from '../../../common/time/calendar-date';
@@ -12,6 +18,7 @@ import {
   PublicationRunModel,
   PublicationStage,
   SelectedArticle,
+  formatOf,
 } from '../model/publication-run.model';
 import { PublicationRunRepositoryService } from '../repository/publication-run-repository.service';
 import { ArticleWritingService } from './article-writing.service';
@@ -51,6 +58,7 @@ export class PublicationService {
     private readonly outlook: OutlookService,
     private readonly issues: IssueService,
     private readonly runs: PublicationRunRepositoryService,
+    private readonly llm: LlmService,
   ) {}
 
   async prepareIssue(userId: string, issueDate: string): Promise<PrepareResult> {
@@ -165,23 +173,38 @@ export class PublicationService {
       // Research may run for minutes; the background heartbeat keeps the run lease alive.
       await lease.assertHeld();
       await this.refreshResearch(topicKeys, issueDate, lease);
+      // The editorial coverage window (research the edition covers), not the cadence.
+      const { publication } = this.config;
       const candidates = await this.researchQuery.listAnalyzedPapers({
         topicKeys,
-        publishedFrom: shiftDate(issueDate, -this.config.research.lookbackDays),
+        publishedFrom: shiftDate(issueDate, -publication.editionCoverageDays),
         publishedUntil: issueDate,
       });
-      const selection = this.editorial.select(profile, candidates, {
-        maxArticles: this.config.publication.maxArticlesPerIssue,
+      const plan = this.editorial.plan(profile, candidates, {
+        maxArticles: publication.maxArticlesPerIssue,
+        fullPageMax: publication.fullPageMax,
+        minRelevance: publication.minRelevance,
+        minScore: publication.minEditorialScore,
+        issueDate,
+        coverageDays: publication.editionCoverageDays,
         excludedPaperIds: await this.issues.listUsedPaperIds(profile.reader.userId, issueDate),
         excludedTitles: await this.issues.listUsedPaperTitles(profile.reader.userId, issueDate),
       });
-      if (selection.length === 0) {
+      if (plan.selection.length === 0) {
         throw new PublicationError(
           'NO_ELIGIBLE_RESEARCH',
-          "No new analyzed research is available for the reader's topics",
+          plan.considered === 0
+            ? "No new analyzed research is available for the reader's topics"
+            : `None of ${plan.considered} new candidate(s) passed the editorial floor (relevance >= ${publication.minRelevance}, score >= ${publication.minEditorialScore}); the edition is not filled with weak papers`,
           true,
         );
       }
+      const byId = new Map(candidates.map((c) => [c.analysisId, c]));
+      const selection = await this.fitBudget(plan.selection, byId, language, leadLevelOf(profile));
+      const fullPages = selection.filter((s) => formatOf(s) === 'FULL_PAGE').length;
+      this.logger.log(
+        `Edition ${profile.reader.userId}/${issueDate}: ${selection.length} article(s) (${fullPages} full page) from ${plan.considered} candidate(s); ${plan.belowFloor} below the floor; ${plan.selection.length - selection.length} dropped for budget`,
+      );
       checkpoint.selection = selection;
       run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
     }
@@ -195,7 +218,12 @@ export class PublicationService {
     for (const item of selection) {
       const view = views.get(item.analysisId)!;
       await lease.assertHeld(); // never pay for a run another worker owns
-      const variant = await this.writer.getOrWrite(view, language, item.knowledgeLevel);
+      const variant = await this.writer.getOrWrite(
+        view,
+        language,
+        item.knowledgeLevel,
+        formatOf(item),
+      );
       articles.push({ selection: item, view, variant });
       if (checkpoint.variantIds[item.analysisId] !== variant.id) {
         checkpoint.variantIds[item.analysisId] = variant.id;
@@ -207,12 +235,10 @@ export class PublicationService {
     // reused; the current version is fetched from cache or written.
     if (checkpoint.outlook?.promptVersion !== OUTLOOK_PROMPT_VERSION) {
       run = await lease.checkpoint(PublicationStage.OUTLOOK, checkpoint);
-      const leadLevel = [...profile.topics].sort((a, b) => rank(b.priority) - rank(a.priority))[0]
-        .knowledgeLevel;
       checkpoint.outlook = await this.outlook.getOrCreate(
         articles.map((a, index) => ({ paperKey: `P${index + 1}`, view: a.view })),
         language,
-        leadLevel,
+        leadLevelOf(profile),
       );
     }
     run = await lease.checkpoint(PublicationStage.RENDERING, checkpoint);
@@ -224,6 +250,7 @@ export class PublicationService {
       articles,
       outlook: checkpoint.outlook,
       generatedAt: new Date(),
+      coverageDays: this.config.publication.editionCoverageDays,
     });
     return this.issues.publish({
       userId: profile.reader.userId,
@@ -270,6 +297,48 @@ export class PublicationService {
     }
   }
 
+  /**
+   * Keeps the edition within today's remaining LLM budget: the worst-case reservations of every
+   * article still to be written plus the Ufuk Raporu must fit, otherwise the lowest-ranked
+   * article is dropped (half pages first, the lead story last). Cached articles cost nothing. An
+   * edition that cannot afford even its lead story fails retryably, before any Claude request.
+   */
+  private async fitBudget(
+    selection: SelectedArticle[],
+    views: Map<string, ResearchPaperView>,
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<SelectedArticle[]> {
+    const { remainingUsd } = await this.llm.budgetStatus();
+    let picked = [...selection];
+    let needed = 0;
+    while (picked.length > 0) {
+      needed = 0;
+      for (const item of picked) {
+        const view = views.get(item.analysisId)!;
+        const format = formatOf(item);
+        if (!(await this.writer.isCached(view, language, item.knowledgeLevel, format))) {
+          needed += this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format);
+        }
+      }
+      needed += await this.outlook.plannedCostUsd(
+        picked.map((item, index) => ({
+          paperKey: `P${index + 1}`,
+          view: views.get(item.analysisId)!,
+        })),
+        language,
+        level,
+      );
+      if (needed <= remainingUsd) return picked;
+      picked = picked.slice(0, -1);
+    }
+    throw new PublicationError(
+      'BUDGET_EXCEEDED',
+      `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; even the lead story needs up to ${needed.toFixed(4)} USD`,
+      true,
+    );
+  }
+
   private async loadViews(
     selection: SelectedArticle[],
     topicKeys: string[],
@@ -289,6 +358,11 @@ export class PublicationService {
     }
     return byId;
   }
+}
+
+/** The Ufuk Raporu is narrated for the reader's highest-priority topic level. */
+function leadLevelOf(profile: ReaderProfileModel): KnowledgeLevel {
+  return [...profile.topics].sort((a, b) => rank(b.priority) - rank(a.priority))[0].knowledgeLevel;
 }
 
 /**

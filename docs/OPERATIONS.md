@@ -433,3 +433,36 @@ Sonraki kilometre taşları (bu sürümde yok):
 1. **Tam metin analizi:** açık erişimli PDF/HTML'den tam metin, `FULL_TEXT` kapsamı (şablon ve denetimler hazır: "Makalede belirtilmeyenler", tam metinde kapsam denetimi devre dışı).
 2. **Geri bildirime dayalı kişiselleştirme:** mevcut `feedback` kayıtlarını konu önceliği ve seçim sıralamasına yansıtmak.
 3. Bounce/şikâyet takibi ve teslim edilebilirlik raporu.
+
+## 19. Çok makaleli gazete sayısı: kontrollü Geveze testi (article-v4)
+
+Hat ve modeller: [docs/EDITORIAL.md](EDITORIAL.md). Bu sürüm teslim takvimini değiştirmez (yayın günlüktür, kapsam penceresi 7 gündür). Zamanlayıcı ve e-posta bu test için açılmaz; e-posta gönderilmez.
+
+**Önkoşul:** v1.2 (#23) ve bu sürüm deploy edilmiş, hazırlığı süren sayı yok (§11). Yeni `.env` anahtarları isteğe bağlıdır; varsayılanlar: `PUBLICATION_MAX_ARTICLES=8`, `EDITION_COVERAGE_DAYS=7`, `EDITION_FULL_PAGE_MAX=3`, `EDITION_MIN_RELEVANCE=0.3`, `EDITION_MIN_SCORE=0.35`.
+
+**Maliyet:** 8 makalelik bir sayı ≈ $0.30–0.35 (analizler önbellekteyse ≈ $0.16); her `VALIDATION_FAILED` yeniden denemesi ≈ $0.01–0.02. $2 günlük bütçe aşılamaz; sığmayan en düşük sıralı makaleler düşer.
+
+```bash
+cd <papermorning-dizini>
+D=<okurun henüz sayısı olmayan yerel tarihi>
+docker compose exec -T server node dist/bootstrap/cli.js ops:status --user <okur> | jq '{llm, today: .readers[0].today.state}'
+docker compose exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+docker compose exec -T server node dist/bootstrap/cli.js research:run --topics <okurun konuları, virgülle> --date $D | jq '.runs[] | {runKey, status, counts}'
+docker compose exec -T server node dist/bootstrap/cli.js publication:prepare --user <okur> --date $D > prepare-$D.json; echo "exit=$?"
+jq '{outcome, reason, issueId, edition}' prepare-$D.json
+docker compose logs --since 30m server | grep "Edition "
+docker compose exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+```
+
+Beklenen: `edition.articles` 5–8 makale (araştırma azsa daha az; zayıf makaleyle doldurulmaz), ilki `FULL_PAGE`, en fazla 3 `FULL_PAGE`, kalanı `HALF_PAGE`. Log satırı: `Edition <okur>/<tarih>: N article(s) (F full page) from C candidate(s); B below the floor; K dropped for budget`. `exit=1` ve `NO_ELIGIBLE_RESEARCH` → adaylar tabanın altında kaldı (mesaj sayıları verir); bu bir hata değil, editoryal karar.
+
+İnceleme (salt okunur):
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SELECT content->'"'"'frontPage'"'"' FROM issue WHERE id = '"'"'<issueId>'"'"'"' | jq .
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SELECT jsonb_pretty(checkpoint->'"'"'selection'"'"') FROM publication_run WHERE issue_id = '"'"'<issueId>'"'"'"'
+```
+
+PDF'i §5'teki gibi indirin. Kontrol listesi: kapakta haftanın genel görünümü ve her makalenin teaser'ı; FULL_PAGE yazılar başlıksız akan paragraflar, "Rakamlarla" kutusundaki sayılar kaynakta geçiyor; HALF_PAGE yazılar "Kısa haberler"de; her makalede kaynak kartı ve ön baskı/hakemli etiketi; Ufuk Raporu'nda "Büyük resim", "Yükselen yönler" (Gözlem/Hipotez/Öngörü ve kanıt düzeyi), uyuşma/ayrışma, fırsatlar, "Belirsizlikler ve karşı argümanlar"; her atıf (P1…) bu sayının bir makalesi; "özette ele alınmıyor" kapsamı doğru.
+
+Geri alma: §17 (kod geri dönüşü; şema değişmedi, v3 sayıları eski kodla da okunur — eski kod yeni alanları yok sayar).

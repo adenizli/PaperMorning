@@ -101,7 +101,16 @@ export interface PublicationConfig {
    * Optional: when unset, emails carry no web link (the PDF attachment is always included).
    */
   publicBaseUrl?: string;
+  /** Upper bound of papers per edition (target 5-8; fewer when research or budget is short). */
   maxArticlesPerIssue: number;
+  /** Editorial coverage window in days (which research an edition covers), not the cadence. */
+  editionCoverageDays: number;
+  /** At most this many FULL_PAGE articles per edition (the lead story included). */
+  fullPageMax: number;
+  /** Eligibility floor: topical relevance below this never makes an edition. */
+  minRelevance: number;
+  /** Eligibility floor on the combined editorial score: no padding with weak papers. */
+  minEditorialScore: number;
   /** Preparation attempts per reader/day before the run stays FAILED for operator attention. */
   maxPreparationAttempts: number;
   retryBackoffMinutes: number;
@@ -310,7 +319,11 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
     },
     {
       publicBaseUrl: read.optionalString('PUBLIC_BASE_URL')?.replace(/\/+$/, ''),
-      maxArticlesPerIssue: read.int('PUBLICATION_MAX_ARTICLES', 6, 1, 12),
+      maxArticlesPerIssue: read.int('PUBLICATION_MAX_ARTICLES', 8, 1, 12),
+      editionCoverageDays: read.int('EDITION_COVERAGE_DAYS', 7, 1, 31),
+      fullPageMax: read.int('EDITION_FULL_PAGE_MAX', 3, 1, 12),
+      minRelevance: read.number('EDITION_MIN_RELEVANCE', 0.3),
+      minEditorialScore: read.number('EDITION_MIN_SCORE', 0.35),
       maxPreparationAttempts: read.int('PUBLICATION_MAX_ATTEMPTS', 5, 1, 20),
       retryBackoffMinutes: read.int('PUBLICATION_RETRY_BACKOFF_MINUTES', 10, 1, 240),
       leaseSeconds: read.int('PUBLICATION_LEASE_SECONDS', 900, 30, 7200),

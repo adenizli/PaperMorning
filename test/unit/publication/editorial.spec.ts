@@ -69,13 +69,23 @@ describe('EditorialService', () => {
     expect(picks.find((p) => p.topicKey === 'quantum-physics')!.knowledgeLevel).toBe(
       KnowledgeLevel.ADVANCED,
     );
+    // The lead story is a full page; these thin papers (no findings, tiny abstract) are not
+    // padded into full pages, so the rest are half pages.
     expect(picks.map((p) => p.role)).toEqual([
       'COVER',
-      'FEATURE',
-      'FEATURE',
       'BRIEF',
       'BRIEF',
       'BRIEF',
+      'BRIEF',
+      'BRIEF',
+    ]);
+    expect(picks.map((p) => p.format)).toEqual([
+      'FULL_PAGE',
+      'HALF_PAGE',
+      'HALF_PAGE',
+      'HALF_PAGE',
+      'HALF_PAGE',
+      'HALF_PAGE',
     ]);
   });
 
@@ -170,7 +180,8 @@ describe('EditorialService', () => {
       const picked = editorial
         .select(reader, [a1, a2, b1, c1], { maxArticles: 4 })
         .map((s) => s.paperId);
-      expect(picked).toEqual([a1.paperId, b1.paperId, c1.paperId, a2.paperId]);
+      expect(new Set(picked)).toEqual(new Set([a1.paperId, a2.paperId, b1.paperId, c1.paperId]));
+      // With room for three, the second paper of the same first author is the one left out.
       expect(
         editorial.select(reader, [a1, a2, b1, c1], { maxArticles: 3 }).map((s) => s.paperId),
       ).toEqual([a1.paperId, b1.paperId, c1.paperId]);

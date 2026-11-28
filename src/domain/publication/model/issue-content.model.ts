@@ -1,14 +1,17 @@
 import type { ContentCoverage, PublicationStatus } from '../../../common/enum/research.enum';
 import type { KnowledgeLevel, TopicPriority } from '../../account';
 import type { SourceReferenceModel } from '../../research';
-import type { ArticleSection } from './article-variant.model';
+import type { ArticleFormat, ArticleSection, KeyFigure } from './article-variant.model';
 import type { OutlookReportModel } from './outlook-report.model';
 
 /**
  * v2: optional `notReported` per article and optional `mode`/`contrasts` on the Ufuk Raporu.
- * Readers of the snapshot (web, PDF) must keep accepting v1 snapshots unchanged.
+ * v3 (newspaper editions): per-article `format`, `body`, `keyFigures`, `teaser`; issue-level
+ * `edition` (coverage window vs. cadence) and `frontPage`. Every v3 field is optional and the
+ * legacy fields (cover, intro, toc, sections) stay filled, so existing readers keep working.
+ * Readers of the snapshot (web, PDF) must keep accepting v1 and v2 snapshots unchanged.
  */
-export const ISSUE_CONTENT_SCHEMA_VERSION = 2;
+export const ISSUE_CONTENT_SCHEMA_VERSION = 3;
 export const OUTLOOK_CONTENT_KEY = 'outlook';
 
 export type ArticleRole = 'COVER' | 'FEATURE' | 'BRIEF';
@@ -30,6 +33,19 @@ export interface IssueArticle {
   glossary: { term: string; explanation: string }[];
   /** Questions the source leaves unanswered (v2+; absent in v1 snapshots). */
   notReported?: string[];
+  /** v3: newspaper format chosen by the editorial selection. */
+  format?: ArticleFormat;
+  /** v3: the article body as typed journalism (dek is the lede). */
+  body?: {
+    context: string | null;
+    contribution: string | null;
+    findings: string;
+    limitations: string;
+  };
+  /** v3: source-reported numbers for highlights (FULL_PAGE only). */
+  keyFigures?: KeyFigure[];
+  /** v3: one-sentence front-page teaser. */
+  teaser?: string;
   source: {
     title: string;
     authors: string[];
@@ -40,6 +56,41 @@ export interface IssueArticle {
     references: SourceReferenceModel[];
   };
   provenance: { analysisId: string; variantId: string; paperId: string; paperVersionId: string };
+}
+
+/** A front-page story: always one of the issue's own articles (never invented). */
+export interface FrontPageStory {
+  articleKey: string;
+  paperKey: string;
+  format: ArticleFormat;
+  topicLabel: string;
+  headline: string;
+  teaser: string;
+}
+
+/**
+ * v3 front page: an editorial overview, not a copy of the articles. Physical page numbers are the
+ * renderer's job and never appear here.
+ */
+export interface FrontPage {
+  lead: FrontPageStory;
+  stories: FrontPageStory[];
+  /** The week in a few sentences; cites the papers it mentions. */
+  overview: { statement: string; paperKeys: string[] };
+  /** Optional highlights, copied from FULL_PAGE articles' grounded key figures. */
+  figures: { articleKey: string; paperKey: string; value: string; label: string }[];
+  outlookTeaser: string;
+}
+
+/**
+ * v3: the editorial coverage window (which research the edition covers) is independent of the
+ * publication cadence (how often an edition is produced; still daily in production).
+ */
+export interface EditionInfo {
+  number: number;
+  coverage: { from: string; until: string };
+  coverageDays: number;
+  cadence: 'DAILY' | 'WEEKLY';
 }
 
 /**
@@ -57,6 +108,9 @@ export interface IssueContentModel {
   intro: string;
   toc: { key: string; title: string; kind: 'ARTICLE' | 'OUTLOOK' }[];
   articles: IssueArticle[];
+  /** v3: edition metadata and the structured front page. */
+  edition?: EditionInfo;
+  frontPage?: FrontPage;
   /** Always the last section of the issue. */
   outlook: OutlookReportModel;
   editorialNotes: string[];

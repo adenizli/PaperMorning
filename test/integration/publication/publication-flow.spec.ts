@@ -11,6 +11,7 @@ import {
 } from '../../support/fake-integrations';
 import {
   cannedArticle,
+  formatOfPrompt,
   cannedOutlook,
   createReader,
   routingHandler,
@@ -199,9 +200,9 @@ describe('PublicationService (PostgreSQL)', () => {
     await seedPapers();
     let articleCalls = 0;
     fake.handler = routingHandler({
-      ARTICLE: () => {
+      ARTICLE: (params) => {
         if (++articleCalls === 2) throw new Error('simulated crash during writing');
-        return routingHandler()({ system: 'Sen PaperMorning adlı', messages: [] } as never);
+        return { data: cannedArticle(undefined, formatOfPrompt(params)) };
       },
     });
     const a = await createReader(app, 'reader_a', [
@@ -238,12 +239,7 @@ describe('PublicationService (PostgreSQL)', () => {
     await seedAnalyzedPaper(app, 'robotics', {
       abstractSuffix: ' We evaluate over 470,000 rollouts.',
     });
-    const articleWith = (evidence: string) => {
-      const data = cannedArticle();
-      (data.sections as { key: string; body: string }[]).find((s) => s.key === 'evidence')!.body =
-        evidence;
-      return { data };
-    };
+    const articleWith = (findings: string) => ({ data: { ...cannedArticle(), findings } });
     let articleCalls = 0;
     fake.handler = routingHandler({
       ARTICLE: () =>
@@ -260,7 +256,7 @@ describe('PublicationService (PostgreSQL)', () => {
     expect(failed).toMatchObject({ outcome: 'FAILED' });
     expect(failed.run).toMatchObject({ stage: 'WRITING', status: 'FAILED', retryable: true });
     expect(failed.reason).toMatch(
-      /^VALIDATION_FAILED: .*numbers not present in the analysis\/abstract: 470 \[sections\[evidence\]\.body: /,
+      /^VALIDATION_FAILED: .*numbers not present in the analysis\/abstract: 470 \[findings: /,
     );
     const [variantBefore] = await db.query(
       `SELECT id, generation_fingerprint, status, attempt_count, retryable FROM article_variant`,

@@ -5,6 +5,8 @@ import type {
   IssueContentModel,
 } from '../../domain/publication/model/issue-content.model';
 import type {
+  DirectionKind,
+  EvidenceStrength,
   OutlookClaim,
   OutlookMode,
   OutlookReportModel,
@@ -22,7 +24,7 @@ import type {
  * the following text). The heading hierarchy (h1 brand > h2 articles/report > h3 sections) is what
  * Chromium turns into PDF bookmarks, so nothing decorative is marked up as a heading.
  */
-export const ISSUE_TEMPLATE_VERSION = 'issue-print-v3';
+export const ISSUE_TEMPLATE_VERSION = 'issue-print-v4';
 
 export interface RenderIssueOptions {
   /** QA preview of an existing snapshot: visibly marked, never a published issue. */
@@ -43,6 +45,16 @@ const MATURITY: Record<string, string> = {
   RESEARCH: 'Araştırma aşaması',
   EARLY_PROTOTYPE: 'Erken prototip',
   FIELD_TESTED: 'Sahada sınanmış',
+};
+const DIRECTION_KIND: Record<DirectionKind, string> = {
+  OBSERVATION: 'Gözlem',
+  HYPOTHESIS: 'Hipotez',
+  PREDICTION: 'Öngörü',
+};
+const STRENGTH: Record<EvidenceStrength, string> = {
+  STRONG: 'güçlü',
+  MODERATE: 'orta',
+  LIMITED: 'sınırlı',
 };
 const SECTION_FALLBACK: Record<string, string> = {
   problem: 'Problem',
@@ -143,6 +155,15 @@ a { color: var(--blue); text-decoration: none; }
   break-inside: avoid; }
 .why p { margin: 0; }
 .sec h3 { margin-top: 3.5mm; }
+.body p { margin: 0 0 2.2mm; }
+.limits { border-left: 2pt solid var(--rule); padding: 1mm 3mm; margin: 0 0 3mm; font-size: 9.5pt; }
+.limits p { margin: 0; }
+.figures { display: flex; gap: 4mm; margin: 0 0 3mm; break-inside: avoid; }
+.figures div { flex: 1; border-top: 1.25pt solid var(--accent); padding-top: 1mm; }
+.figures .value { display: block; font-size: 15pt; font-weight: 700; }
+.figures .what { font-size: 8.5pt; color: var(--muted); }
+.contents .c-teaser { display: block; font-size: 9pt; color: #444; margin-top: 0.6mm; }
+.strength { font-size: 7.5pt; color: var(--muted); }
 .unknowns { border: 0.75pt solid var(--rule); padding: 2mm 3mm; margin: 3mm 0; font-size: 9pt; break-inside: avoid; }
 .unknowns ul { margin: 0; }
 .glossary { font-size: 8.5pt; margin: 3mm 0 0; }
@@ -224,6 +245,25 @@ function article(a: IssueArticle, level: 2 | 3): string {
   const unknowns = a.notReported?.length
     ? `<aside class="unknowns" aria-label="${unknownsTitle}"><div class="box-title">${unknownsTitle}</div>${list(a.notReported)}</aside>`
     : '';
+  // article-v4: flowing journalism (lede, context, contribution, findings) without repeated
+  // section headings; limitations and figures as small boxes. Older snapshots keep sections.
+  const body = a.body
+    ? `<div class="body">${[a.body.context, a.body.contribution, a.body.findings]
+        .filter((t): t is string => Boolean(t))
+        .map(paragraphs)
+        .join('')}</div>`
+    : sections;
+  const figures = a.keyFigures?.length
+    ? `<aside class="figures" aria-label="Rakamlarla">${a.keyFigures
+        .map(
+          (k) =>
+            `<div><span class="value">${e(k.value)}</span><span class="what">${e(k.label)}</span></div>`,
+        )
+        .join('')}</aside>`
+    : '';
+  const limits = a.body
+    ? `<aside class="limits"><p><strong class="sans">Kanıtın sınırları:</strong> ${e(a.body.limitations)}</p></aside>`
+    : '';
   const glossary = a.glossary.length
     ? `<aside class="glossary" aria-label="Terimler"><div class="box-title">Terimler</div><dl>${a.glossary
         .map((g) => `<dt>${e(g.term)}</dt><dd>${e(g.explanation)}</dd>`)
@@ -236,8 +276,9 @@ function article(a: IssueArticle, level: 2 | 3): string {
     <p class="dek">${e(a.dek)}</p>
   </div>
   ${sourceCard(a)}
+  ${a.body ? body : ''}
   <aside class="why"><p><strong class="sans">Neden önemli?</strong> ${e(a.whyItMatters)}</p></aside>
-  ${sections}
+  ${a.body ? `${figures}${limits}` : sections}
   ${unknowns}
   ${glossary}
 </article>`;
@@ -282,6 +323,15 @@ function outlook(o: OutlookReportModel, mode: OutlookMode): string {
     !single && o.contrasts?.length
       ? `<h3>Uyuşmalar ve ayrışmalar</h3>${claimList(o.contrasts, 'inference', 'Karşılaştırma')}`
       : '';
+  const v4 = Boolean(o.emergingDirections);
+  const directions = o.emergingDirections?.length
+    ? `<h3>Yükselen yönler</h3><ul class="claims">${o.emergingDirections
+        .map(
+          (d) =>
+            `<li><span class="label ${d.kind === 'OBSERVATION' ? 'evidence' : 'inference'}">${DIRECTION_KIND[d.kind]}</span> ${e(d.statement)} <span class="strength">Kanıt düzeyi: ${STRENGTH[d.evidenceStrength]}</span> ${cites(d.paperKeys)}</li>`,
+        )
+        .join('')}</ul>`
+    : '';
   const none = '<p class="gap">Bu sayıda yeterli kanıt yok.</p>';
   return `<section class="outlook ${single ? 'mode-single' : 'mode-cross'}" id="outlook">
   <div class="outlook-head">
@@ -294,15 +344,16 @@ function outlook(o: OutlookReportModel, mode: OutlookMode): string {
     }</p>
   </div>
   <div class="synth"><span class="label inference">PaperMorning yorumu</span> <strong>${
-    single ? 'Bu çalışmanın değerlendirmesi:' : 'Bu sayının ortak sonucu:'
+    v4 ? 'Büyük resim:' : single ? 'Bu çalışmanın değerlendirmesi:' : 'Bu sayının ortak sonucu:'
   }</strong> ${e(o.synthesis.statement)} ${cites(o.synthesis.paperKeys)}</div>
   ${gaps}
+  ${directions}
   <h3>Kaynakların gösterdiği</h3>${claimList(o.evidence, 'evidence', 'Kaynak bulgusu')}
   ${o.inferences.length ? `<h3>PaperMorning yorumu</h3>${claimList(o.inferences, 'inference', 'Yorum / hipotez')}` : ''}
   ${contrasts}
   <h3>Akademik araştırma fırsatları</h3>${academic || none}
   <h3>Sektörel uygulama fırsatları</h3>${industry || none}
-  <h3>Gelişim ihtimali ve belirsizlik</h3>
+  <h3>${v4 ? 'Belirsizlikler ve karşı argümanlar' : 'Gelişim ihtimali ve belirsizlik'}</h3>
   <p><span class="label inference">Yorum</span> ${e(o.development.direction)}</p>
   <div class="dev-lists">
     <div><div class="box-title">Belirsizlikler</div>${list(o.development.uncertainties)}</div>
@@ -335,10 +386,19 @@ function magazine(content: IssueContentModel): string {
   const cover =
     content.articles.find((a) => a.key === content.cover.articleKey) ?? content.articles[0];
   const byKey = new Map(content.articles.map((a) => [a.key, a]));
+  const teasers = new Map(
+    content.frontPage
+      ? [content.frontPage.lead, ...content.frontPage.stories].map((s) => [s.articleKey, s.teaser])
+      : [],
+  );
+  if (content.frontPage) teasers.set('outlook', content.frontPage.outlookTeaser);
   const contents = content.toc
     .map((t) => {
       const role = t.kind === 'OUTLOOK' ? 'Kapanış' : ROLE[byKey.get(t.key)?.role ?? 'FEATURE'];
-      return `<li><span class="c-role">${e(role)}</span><a href="#${e(t.key)}">${e(t.title)}</a></li>`;
+      const teaser = teasers.get(t.key);
+      return `<li><span class="c-role">${e(role)}</span><span><a href="#${e(t.key)}">${e(t.title)}</a>${
+        teaser ? `<span class="c-teaser">${e(teaser)}</span>` : ''
+      }</span></li>`;
     })
     .join('');
   const main = content.articles.filter((a) => a.role !== 'BRIEF');

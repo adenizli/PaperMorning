@@ -79,7 +79,7 @@ describe('operator CLI (PostgreSQL)', () => {
       outcome: 'OK',
       exitCode: 0,
       issueStatus: 'READY',
-      template: 'issue-print-v3',
+      template: 'issue-print-v4',
       claudeCalls: 0,
       published: { verifiedUnchanged: true },
     });
@@ -149,11 +149,7 @@ describe('operator CLI (PostgreSQL)', () => {
         // The second article (the 2026-11-26 issue) invents a number: VALIDATION_FAILED.
         ARTICLE: () => {
           const data = cannedArticle();
-          if (++articles === 2) {
-            (data.sections as { key: string; body: string }[]).find(
-              (s) => s.key === 'evidence',
-            )!.body = 'Hata %73 azaldı.';
-          }
+          if (++articles === 2) data.findings = 'Hata %73 azaldı.';
           return { data };
         },
       }),
