@@ -59,8 +59,7 @@ export function buildDigest(input: DigestInput): { subject: string; text: string
   ];
   for (const article of content.articles) {
     const link = article.source.references.map((r) => safeHttpUrl(r.url)).find(Boolean);
-    const coverage =
-      article.source.coverage === ContentCoverage.ABSTRACT_ONLY ? ' · Yalnızca özete dayalı' : '';
+    const coverage = coverageNote(article.source.coverage);
     lines.push(
       `■ ${article.headline} [${article.topicLabel}]`,
       `  ${article.dek}`,
@@ -84,8 +83,7 @@ export function buildDigest(input: DigestInput): { subject: string; text: string
   const articleHtml = content.articles
     .map((article) => {
       const link = article.source.references.map((r) => safeHttpUrl(r.url)).find(Boolean);
-      const coverage =
-        article.source.coverage === ContentCoverage.ABSTRACT_ONLY ? ' · Yalnızca özete dayalı' : '';
+      const coverage = coverageNote(article.source.coverage);
       return `<div style="margin:0 0 20px">
   <div style="font-size:12px;color:#666;text-transform:uppercase">${escapeHtml(article.topicLabel)}</div>
   <h2 style="font-size:18px;margin:4px 0">${escapeHtml(article.headline)}</h2>
@@ -115,4 +113,12 @@ ${issueLink}
 <p style="font-size:12px;color:#666">Günlük e-postayı durdurmak için: ${settings}</p>
 </body></html>`;
   return { subject, text: lines.join('\n'), html };
+}
+
+function coverageNote(coverage: ContentCoverage): string {
+  if (coverage === ContentCoverage.ABSTRACT_ONLY) return ' · Yalnızca özete dayalı';
+  if (coverage === ContentCoverage.ABSTRACT_AND_EXCERPTS) {
+    return ' · Özet ve seçilmiş tam metin bölümleri';
+  }
+  return '';
 }

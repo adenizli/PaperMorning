@@ -69,6 +69,24 @@ export interface EditorialArticleContent {
   glossary: { term: string; explanation: string }[];
   /** One sentence for the front page. */
   teaser: string;
+  /** article-v6: what the writer was given beyond the abstract (absent: abstract only). */
+  evidence?: ArticleEvidence;
+}
+
+/**
+ * Provenance of an article written with selected full-text passages (article-v6). Partial
+ * inspection: the article's coverage is ABSTRACT_AND_EXCERPTS, never FULL_TEXT.
+ */
+export interface ArticleEvidence {
+  coverage: 'ABSTRACT_AND_EXCERPTS';
+  /** Evidence fingerprint (document hash + extraction + selection inputs); part of the article key. */
+  fingerprint: string;
+  sourceUrl: string;
+  excerpts: { ref: string; section: string | null; page: number | null; tokens: number }[];
+  /** Excerpt refs the writer reports using (unknown refs dropped). */
+  used: string[];
+  /** Numbers of the article that only the excerpts contain, with the excerpts that state them. */
+  numbers: { value: string; refs: string[] }[];
 }
 
 /** Variants written before article-v4 carry the sectioned ArticleContent. */

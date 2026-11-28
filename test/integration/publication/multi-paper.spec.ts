@@ -158,7 +158,7 @@ describe('multi-paper issue (PostgreSQL + real PDF)', () => {
     expect(content.articles[0].body!.context).toBeTruthy();
 
     // Edition v3: coverage window, front page built only from the issue's own articles.
-    expect(content.schemaVersion).toBe(3);
+    expect(content.schemaVersion).toBe(4);
     expect(content.edition).toMatchObject({
       coverage: { from: '2026-11-17', until: DATE },
       coverageDays: 7,

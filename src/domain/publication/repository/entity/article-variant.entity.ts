@@ -45,7 +45,8 @@ export class ArticleVariantEntity {
   @Column({ type: 'jsonb', default: () => "'[]'" })
   sourceReferences!: SourceReferenceModel[];
 
-  @Column({ type: 'varchar', length: 16 })
+  /** Widened to 32 by AdaptiveEvidence (ABSTRACT_AND_EXCERPTS). */
+  @Column({ type: 'varchar', length: 32 })
   coverage!: ContentCoverage;
 
   @Column({ type: 'varchar', length: 16 })

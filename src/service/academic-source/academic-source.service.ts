@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { AcademicQuery, AcademicSearchResult } from './academic-source.types';
 import { ArxivClient } from './arxiv.client';
-import { OpenAlexClient } from './openalex.client';
+import { OpenAccessLocation, OpenAlexClient } from './openalex.client';
 
 /**
  * Queries every configured academic source. One failing source does not discard results from
@@ -32,5 +32,10 @@ export class AcademicSourceService {
       }
     }
     return result;
+  }
+
+  /** Open-access PDF location of an OpenAlex work (for adaptive evidence; no discovery change). */
+  openAccessLocation(openAlexId: string): Promise<OpenAccessLocation | null> {
+    return this.openAlex.openAccessLocation(openAlexId);
   }
 }

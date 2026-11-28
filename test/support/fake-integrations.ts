@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import type { IssueContentModel } from '../../src/domain/publication/model/issue-content.model';
+import type { DocumentFetcher, FetchedDocument } from '../../src/service/document/document.types';
 import {
   FileStorage,
   FileStorageError,
@@ -65,5 +66,30 @@ export class FakeMailTransport implements MailTransport {
     return (
       this.results.shift() ?? { status: 'ACCEPTED', messageId: `<msg-${this.sent.length}@test>` }
     );
+  }
+}
+
+/**
+ * Stand-in for the SSRF-guarded downloader (DOCUMENT_FETCHER): serves fixed bytes per URL and
+ * records every request, so tests can prove cache reuse (no second download) without network.
+ */
+export class FakeDocumentFetcher implements DocumentFetcher {
+  readonly calls: string[] = [];
+
+  constructor(
+    public respond: (url: string) => { bytes: Buffer; contentType?: 'PDF' | 'HTML' } | Error,
+  ) {}
+
+  fetch(url: string): Promise<FetchedDocument> {
+    this.calls.push(url);
+    const answer = this.respond(url);
+    if (answer instanceof Error) return Promise.reject(answer);
+    return Promise.resolve({
+      url,
+      finalUrl: url,
+      contentType: answer.contentType ?? 'PDF',
+      bytes: answer.bytes,
+      sha256: createHash('sha256').update(answer.bytes).digest('hex'),
+    });
   }
 }

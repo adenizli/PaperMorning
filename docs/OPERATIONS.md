@@ -222,6 +222,8 @@ Karar:
 | Varyant `attempt_count = 3` (deneme hakkı bitti) | Çalıştırma her denemede aynı hatayla `WRITING`'de başarısız olur ve çalıştırma hakkını tüketir: **`publication:prepare` çalıştırmayın.** Aynı makale aynı düzey için seçildiği sürece sonraki tarihler de etkilenir. Elle SQL ile sıfırlamayın; operatör kararı gerekir (ayrı, denetimli bir değişiklik). |
 | `publication:status` `MANUAL` | Çalıştırma hakkı bitmiş veya hata kalıcı: tarihi yeniden üretmeyin, yeni sayı yeni tarihtir (bkz. §0). |
 
+article-v6'dan itibaren (§21): yeni yazı sürümü yeni parmak izi demektir, eski sürümde hakkı biten varyant yeni yazıyı engellemez. Eski sürümde deneme hakkını bitirmiş ama yeniden denenebilir bir çalıştırma, yeni sürümde **bir kez** yeni deneme hakkı alır; `publication:status` bunu `PREPARE` ve "starts a fresh attempt budget" olarak gösterir. Çalıştırmanın tamamladığı yazılar yeniden yazılmaz; reddedilen yazının hata mesajı sonraki denemeye düzeltme rehberi olarak verilir.
+
 
 ## 11. v1.2 güncellemesi (Geveze)
 
@@ -520,3 +522,64 @@ printf 'Backup and verification: %s\n' "$BACKUP"
 ```
 
 Kontrol başarısız olursa aynı oturumda `git switch --detach "$PREVIOUS_SHA"`, `"${DC[@]}" build server` ve `"${DC[@]}" up -d --no-deps server` ile önceki sunucuya dönün. Başka oturumdaysanız önceki SHA'yı yedekteki `previous-sha` dosyasından alın. Ardından sağlık ucunu yeniden kontrol edin. Bu sürüm için veri geri yüklemesi gerekmez. Devam kararı alındığında mevcut hazırlık ve teslimat saatleri korunur (varsayılan 06:00 ve 08:00, okurun yerel saati).
+
+## 21. Uyarlanabilir kanıt (article-v6): kurulum ve 2026-11-29 sayısının devamı
+
+Hat ve sınırlar: [docs/EVIDENCE.md](EVIDENCE.md). Bu sürüm bir migration içerir (`AdaptiveEvidence`: üç yeni tablo, `article_variant.coverage` genişler; mevcut satırlara dokunulmaz). Tam metin indirme **kapalı** gelir (`EVIDENCE_RETRIEVAL_ENABLED=false`); zamanlayıcı ve e-posta bu adımlarda açılmaz.
+
+1. §20'deki gibi onaylı SHA'yı kurun (yedek, `READY` listesi öncesi/sonrası, `pdf:smoke`). Ek kontrol, ağ ve veritabanı olmadan PDF çıkarımı:
+
+```bash
+"${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js evidence:smoke | jq -e '.outcome == "OK" and .network == false'
+# Sunucu açılışta migration'ları uygular; AdaptiveEvidence "[X]" olmalı:
+"${DC[@]}" exec -T server node node_modules/typeorm/cli.js migration:show -d dist/service/persistence/data-source.js | tail -n 2
+```
+
+2. Başarısız sayıyı okuyun (yazma yok, Claude yok):
+
+```bash
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user <okur> --date 2026-11-29 | jq '{state, next, run}'
+"${DC[@]}" exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+  SELECT v.analysis_id, v.prompt_version, v.attempt_count, left(v.error_message, 240)
+    FROM article_variant v WHERE v.status = '"'"'FAILED'"'"' AND v.error_kind = '"'"'VALIDATION_FAILED'"'"'
+   ORDER BY v.updated_at DESC LIMIT 5;"'
+```
+
+Beklenen: `next.action` `PREPARE` (deneme hakkı v5'te bittiyse de; neden metni "fresh attempt budget") ya da `WAIT` (geri çekilme). `MANUAL` ise hata kalıcıdır; durun.
+
+3. Reddedilen cümleleri gerçek özetlere karşı sınayın (Claude yok, yazma yok):
+
+```bash
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:check --analysis <analysisId> \
+  --text "Aday denklemlerin nörorejenerasyona uygulanabilirliği sınanmamış." | jq '{accepted, problems}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:check --analysis <analysisId> \
+  --text "Ampirik bulgu bildirilmiyor; çalışma açıkça deneysel değil, ileriye dönük." | jq '{accepted, problems}'
+```
+
+`accepted: true` → özet bu olumsuzluğu açıkça bildiriyor; `false` → özet sessiz, yeni deneme "özette belirtilmiyor" biçimine yönlendirilir. İki sonuç da elle müdahale gerektirmez.
+
+4. (İsteğe bağlı) Açık erişim indirmesini kapalı anahtarla, tek makale için deneyin: Geveze'den arXiv'e bir istek, Claude yok:
+
+```bash
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js evidence:inspect --analysis <analysisId> --fetch \
+  | jq '{gaps, priorIssues, cached: .cached.document.status, selection: (.selection | {status, tokens, excerpts: [.excerpts[]? | {ref, section, page, tokens}]})}'
+```
+
+5. Karar sizin: indirmeyi açmak için sunucu ortamına `EVIDENCE_RETRIEVAL_ENABLED=true` ekleyip `"${DC[@]}" up -d --no-deps server`; açmadan da devam edilebilir (yalnızca geri bildirimle). Ardından **ücretli** devam (yalnızca başarısız yazı(lar) ve Ufuk Raporu yazılır; tamamlanmış yazılar ve seçim yeniden ödenmez; tahmini ≈ $0.05–0.10):
+
+```bash
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user <okur> --date 2026-11-29 > prepare-2026-11-29.json; echo "exit=$?"
+jq '{outcome, reason, issueId}' prepare-2026-11-29.json
+"${DC[@]}" logs --since 30m server | grep -E "Evidence |Edition |Article variant"
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+"${DC[@]}" exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+  SELECT status, count(*) FROM paper_document GROUP BY status;
+  SELECT count(*), sum(char_count) FROM document_extraction;
+  SELECT key, value->>'"'"'status'"'"', value->'"'"'gaps'"'"', left(value->>'"'"'reason'"'"', 120)
+    FROM publication_run, jsonb_each(checkpoint->'"'"'evidence'"'"') WHERE issue_date = '"'"'2026-11-29'"'"';"'
+```
+
+PDF kontrolü: pasajlı makalede kaynak kartında "Özet ve seçilmiş tam metin bölümleri" ve "İncelenen bölümler: …, s. N"; "Okunan bölümlerde belirtilmeyenler"; özet kapsamlı makaleler önceki gibi.
+
+Geri alma: önceki SHA'ya dönmek yeterlidir (§20). Yeni tablolar eski kodla okunmaz ve zarar vermez; `migration:revert` gerekmez. Pasajla yazılmış yazıların `coverage` değeri korunur (sütun daraltılmaz).
+

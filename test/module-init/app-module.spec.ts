@@ -1,3 +1,4 @@
+import { PaperEvidenceService } from '../../src/domain/research';
 import { INestApplication } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AppConfig } from '../../src/config/app.config';
@@ -40,8 +41,9 @@ describe('AppModule initialization', () => {
     expect(app.get(ResearchService)).toBeInstanceOf(ResearchService);
     expect(app.get(ResearchQueryService)).toBeInstanceOf(ResearchQueryService);
     expect(app.get(LlmService).isAvailable()).toBe(false); // no key in tests
+    expect(app.get(PaperEvidenceService).isEnabled()).toBe(false); // off unless enabled
     const exportsOf = Reflect.getMetadata('exports', ResearchModule) as unknown[];
-    expect(exportsOf).toEqual([ResearchService, ResearchQueryService]);
+    expect(exportsOf).toEqual([ResearchService, ResearchQueryService, PaperEvidenceService]);
   });
 
   it('wires AccountModule (public services only) and core auth without cycles', () => {

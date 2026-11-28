@@ -241,20 +241,30 @@ export function findAbsenceInferences(generated: string[], source: string): Abse
 }
 
 /**
- * Absence in the abstract is not absence in the paper. When only the abstract was read, a
- * sentence must not say that the STUDY does not do something ("Simülasyondan gerçek robota
- * aktarım bu çalışmada ele alınmıyor"); it may only say the ABSTRACT does not mention it
- * ("... özette ele alınmıyor").
+ * Absence in the abstract is not absence in the paper. When only the abstract (or a few selected
+ * passages) was read, a sentence must not say that the STUDY does not do something ("Simülasyondan
+ * gerçek robota aktarım bu çalışmada ele alınmıyor"); it may only say the ABSTRACT does not mention
+ * it ("... özette ele alınmıyor").
  *
  * Deliberately narrow (Turkish output, lower-cased with Turkish rules):
  * - flagged: a negated research activity ("ele alınmıyor", "test edilmemiş", "incelenmiyor",
- *   "karşılaştırmıyor", "yer almıyor", ...), or a negated reporting / method verb ("bildirmiyor",
- *   "içermiyor", "ölçmüyor", ...) whose subject is the study itself ("bu çalışmada", "makale",
- *   "yazarlar"); "Sistem insan müdahalesi içermiyor" describes the method and is allowed;
- * - allowed: any sentence scoped to the abstract ("özet…"), about what PaperMorning read ("tam
- *   metin ... incelenmedi"), attributed to the authors ("yazarlar ... belirtiyor"), or explicitly
- *   uncertain ("bilinmiyor", "belirsiz").
- * Epistemic verbs about evidence ("göstermiyor", "doğrulamıyor") are not flagged.
+ *   "karşılaştırmıyor", "yer almıyor", ...), a negated reporting / method verb ("bildirmiyor",
+ *   "içermiyor", "ölçmüyor", ...) in a sentence whose subject is the study itself ("bu çalışmada",
+ *   "makale", "yazarlar"), or the study characterised as non-empirical ("çalışma deneysel değil");
+ *   "Sistem insan müdahalesi içermiyor" describes the method and is allowed;
+ * - allowed: a clause scoped to the abstract ("özet…") or, when excerpts were given, to the
+ *   inspected passages ("incelenen bölümlerde"), about what PaperMorning read ("tam metin ...
+ *   incelenmedi"), attributed to the authors ("yazarlar ... belirtiyor"), or explicitly uncertain
+ *   ("bilinmiyor", "belirsiz").
+ * - allowed: an EXPLICITLY REPORTED negative. When the evidence the writer was given states the
+ *   negative itself, it is a reported result, not missing evidence: a work that presents itself
+ *   as non-empirical ("In this perspective ...", "no experimental data") licenses "ampirik bulgu
+ *   yok"; "their applicability to neuroregeneration remains to be tested" licenses "nörorejenerasyona
+ *   uygulanabilirliği sınanmamış" (same kind of negative AND a shared anchor: a cognate term or a
+ *   number). Silence never licenses anything.
+ * Exemptions apply per clause: "Özette bildirilmiyor; çalışma deneysel olarak sınanmamış" is still
+ * flagged for its second clause. Epistemic verbs about evidence ("göstermiyor", "doğrulamıyor")
+ * are not flagged.
  */
 const TR_LETTER = 'a-zçğıöşüâîû';
 const NEGATED =
@@ -317,33 +327,205 @@ const STUDY_ACTIVITY_NEGATED = new RegExp(
 );
 const SUBJECT_NEGATED = new RegExp(`(?<![${TR_LETTER}])(?:${stems(SUBJECT_STEMS)})${NEGATED}`);
 const STUDY_SUBJECT = new RegExp(`(?<![${TR_LETTER}])(?:çalışma|makale|araştırma|yazar)`);
+/** "Çalışma deneysel değil", "makale ampirik bir çalışma değil": the study's nature, negated. */
+const NON_EMPIRICAL_NATURE = new RegExp(
+  `(?<![${TR_LETTER}])(?:deneysel|ampirik|empirik)\\s+(?:bir\\s+)?(?:(?:çalışma|araştırma|makale)\\s+)?değil`,
+);
 const ABSTRACT_SCOPE = /özet|abstract/;
+/** "Özetle, ..." means "in short" and scopes nothing. */
+const SUMMARY_ADVERB = new RegExp(`(?<![${TR_LETTER}])özetle(?:\\s*,|\\s+söylemek)`, 'g');
 /** About what PaperMorning read ("Tam metin ve tablolar incelenmedi"), not about the study. */
 const READING_SCOPE = /tam\s+metin|tam\s+metn|papermorning/;
+/** Only with excerpts: "incelenen bölümlerde", "seçilen pasajlarda", "verilen alıntılarda". */
+const EXCERPT_SCOPE = new RegExp(
+  `(?<![${TR_LETTER}])(?:incelenen|seçilen|seçilmiş|verilen|alıntılanan)\\s+(?:${'[' + TR_LETTER + ']+\\s+'}){0,2}?(?:bölüm|kısım|pasaj|alıntı)`,
+);
 const ATTRIBUTION = new RegExp(
   `(?<![${TR_LETTER}])(?:belirt|bildir|vurgula|ifade\\s+ed|not\\s+ed|kabul\\s+ed|aktar|söyl)(?:iyor|ıyor|uyor|üyor|mekte|makta|ir|ır|ur|ür|di|dı|du|dü|miş|mış)`,
 );
 const EXPLICIT_UNCERTAINTY =
   /bilinmiyor|bilinmemektedir|belirsiz|net değil|açık değil|anlaşılmıyor/;
 
-/** Sentences that turn "not in the abstract" into "not in the study" (abstract-only sources). */
-export function findStudyScopeAbsenceClaims(generated: string[]): string[] {
+/** Clauses of one sentence: ";" / dash / contrastive conjunctions start a new claim. */
+export function splitClauses(sentence: string): string[] {
+  return sentence
+    .split(/\s*;\s*|\s+[—–-]\s+|,\s*(?=(?:ancak|ama|fakat|oysa|ne var ki|buna karşın)\s)/u)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+export interface ScopeCheckOptions {
+  /**
+   * The text the writer was actually given (abstract, and any full-text excerpts). Only an
+   * explicit negative stated here can license a study-scope absence claim.
+   */
+  evidence?: string;
+  /** Selected full-text passages were given: "incelenen bölümlerde ..." is a valid scope too. */
+  excerpts?: boolean;
+}
+
+/**
+ * Sentences that turn "not in what was read" into "not in the study" (abstract-only sources or
+ * abstract plus selected excerpts), unless the given evidence explicitly reports that negative.
+ */
+export function findStudyScopeAbsenceClaims(
+  generated: string[],
+  options: ScopeCheckOptions = {},
+): string[] {
+  const negatives = options.evidence ? explicitNegatives(options.evidence) : null;
   const claims: string[] = [];
   for (const text of generated) {
     for (const sentence of splitSentences(text)) {
       const s = sentence.toLocaleLowerCase('tr');
-      if (
-        ABSTRACT_SCOPE.test(s) ||
-        READING_SCOPE.test(s) ||
-        ATTRIBUTION.test(s) ||
-        EXPLICIT_UNCERTAINTY.test(s)
-      ) {
-        continue;
-      }
-      if (STUDY_ACTIVITY_NEGATED.test(s) || (SUBJECT_NEGATED.test(s) && STUDY_SUBJECT.test(s))) {
-        claims.push(sentence);
-      }
+      const studySubject = STUDY_SUBJECT.test(s);
+      const offending = splitClauses(s).some((clause) => {
+        if (isScoped(clause, options)) return false;
+        const claim =
+          STUDY_ACTIVITY_NEGATED.test(clause) ||
+          (SUBJECT_NEGATED.test(clause) && studySubject) ||
+          (NON_EMPIRICAL_NATURE.test(clause) && studySubject);
+        return claim && !(negatives && licensedByExplicitNegative(clause, negatives));
+      });
+      if (offending) claims.push(sentence);
     }
   }
   return claims;
+}
+
+function isScoped(clause: string, options: ScopeCheckOptions): boolean {
+  return (
+    ABSTRACT_SCOPE.test(clause.replace(SUMMARY_ADVERB, ' ')) ||
+    READING_SCOPE.test(clause) ||
+    (options.excerpts === true && EXCERPT_SCOPE.test(clause)) ||
+    ATTRIBUTION.test(clause) ||
+    EXPLICIT_UNCERTAINTY.test(clause)
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Explicitly reported negatives (source side, English or Turkish; matched lower-cased).
+
+/** What the claim is about: the empirical basis of the work, or testing/validating something. */
+const CLAIM_EMPIRICAL = /ampirik|empirik|deneysel|deney(?!im)|gözlem\s+veri/;
+const CLAIM_TESTING =
+  /sına|test|doğrula|değerlendiril|uygulanabilirli|denen|kanıtlan|valide|deneme/;
+
+/** The work explicitly presents itself as non-empirical (never inferred from silence). */
+const SOURCE_NON_EMPIRICAL = new RegExp(
+  [
+    'position paper',
+    'perspective (?:paper|article|piece)',
+    '(?:this|our|in this) perspective',
+    'viewpoint (?:paper|article)',
+    'vision paper',
+    'opinion (?:paper|piece|article)',
+    'purely (?:theoretical|conceptual)',
+    '(?:conceptual|theoretical) (?:paper|essay|proposal)',
+    'thought experiment',
+    'no (?:new )?(?:empirical|experimental) (?:data|results?|evidence|study|studies|validation|evaluation|work)',
+    'without (?:any )?(?:empirical|experimental) (?:data|results?|evidence|validation|evaluation|testing)',
+    'not (?:yet )?(?:been )?(?:empirically|experimentally) (?:tested|validated|evaluated|verified)',
+  ].join('|'),
+);
+/** Any empirical claim in the evidence contradicts a "non-empirical work" reading. */
+const SOURCE_EMPIRICAL_WORK =
+  /\b(?:we (?:evaluate|test|measure|validate|benchmark|train|conduct|ran|run|collected?|recruit)|experiments? (?:show|demonstrate|confirm|reveal)|results (?:show|demonstrate|indicate)|outperforms?|state-of-the-art|on (?:the )?\w+ (?:dataset|benchmark))/;
+/** A sentence saying something was NOT tested / remains to be tested (the negative itself). */
+const SOURCE_UNTESTED = new RegExp(
+  [
+    '(?:not|never)\\s+(?:yet\\s+)?(?:been\\s+)?(?:empirically\\s+|experimentally\\s+|clinically\\s+)?(?:tested|validated|evaluated|verified|applied|demonstrated|examined|assessed)',
+    '\\buntested\\b',
+    '\\bunvalidated\\b',
+    '(?:yet|remains?|remain) to be (?:tested|validated|evaluated|verified|applied|demonstrated|examined|assessed|seen|determined|established)',
+    '(?:left|leave|leaves) .{0,60}(?:for|to) future (?:work|research|studies)',
+    'future (?:work|studies|research|experiments) (?:will|should|must|could|may|is needed|are needed)',
+    '(?:requires?|needs?|awaits?|awaiting|warrants?) (?:further |experimental |empirical |clinical )?(?:validation|testing|verification|evaluation)',
+    'sınanmadı|sınanmamış|test edilmedi|test edilmemiş|doğrulanmadı|doğrulanmamış',
+  ].join('|'),
+);
+
+interface ExplicitNegatives {
+  nonEmpiricalWork: boolean;
+  untested: string[];
+}
+
+function explicitNegatives(evidence: string): ExplicitNegatives {
+  const lower = evidence.toLocaleLowerCase('tr');
+  return {
+    nonEmpiricalWork: SOURCE_NON_EMPIRICAL.test(lower) && !SOURCE_EMPIRICAL_WORK.test(lower),
+    untested: splitSentences(lower).filter((s) => SOURCE_UNTESTED.test(s)),
+  };
+}
+
+function licensedByExplicitNegative(clause: string, negatives: ExplicitNegatives): boolean {
+  const aboutEmpirics = CLAIM_EMPIRICAL.test(clause);
+  const aboutTesting = CLAIM_TESTING.test(clause);
+  if (!aboutEmpirics && !aboutTesting) return false;
+  // The work itself says it has no empirical part: nothing in it was tested empirically.
+  if (negatives.nonEmpiricalWork) return true;
+  // A specific "X remains to be tested" licenses only a testing claim about that same X.
+  return aboutTesting && negatives.untested.some((sentence) => sharesAnchor(clause, sentence));
+}
+
+/** Generic loanwords that would anchor anything to anything. */
+const GENERIC_COGNATES = [
+  'algorit',
+  'simulas',
+  'teknolo',
+  'potansi',
+  'perform',
+  'optimiz',
+  'paramet',
+  'analiti',
+  'sistema',
+  'metodol',
+  'eksperi',
+];
+
+/**
+ * Turkish/English loanword key: "nörorejenerasyona" and "neuroregeneration" both become
+ * "nororegenerasiona…" / "nororegenerasion"; compared by a common prefix of 7+ characters.
+ */
+export function cognateKey(token: string): string {
+  return token
+    .toLocaleLowerCase('tr')
+    .replace(/eu/g, 'o')
+    .replace(/[öô]/g, 'o')
+    .replace(/[üû]/g, 'u')
+    .replace(/[ıîï]/g, 'i')
+    .replace(/ş/g, 's')
+    .replace(/ç/g, 'c')
+    .replace(/ğ/g, 'g')
+    .replace(/â/g, 'a')
+    .replace(/ph/g, 'f')
+    .replace(/th/g, 't')
+    .replace(/tion/g, 'syon')
+    .replace(/sion/g, 'syon')
+    .replace(/x/g, 'ks')
+    .replace(/q|c/g, 'k')
+    .replace(/j/g, 'g')
+    .replace(/w/g, 'v')
+    .replace(/y/g, 'i')
+    .replace(/(.)\1+/g, '$1');
+}
+
+function anchorKeys(text: string): { words: string[]; numbers: Set<string> } {
+  const words = (text.match(/\p{L}{6,}/gu) ?? [])
+    .map(cognateKey)
+    .filter((k) => k.length >= 7 && !GENERIC_COGNATES.some((g) => k.startsWith(g)));
+  const numbers = new Set(text.match(/\d+(?:[.,]\d+)?/g) ?? []);
+  return { words, numbers };
+}
+
+function sharesAnchor(claim: string, sourceSentence: string): boolean {
+  const a = anchorKeys(claim);
+  const b = anchorKeys(sourceSentence);
+  if ([...a.numbers].some((n) => b.numbers.has(n))) return true;
+  return a.words.some((x) => b.words.some((y) => commonPrefix(x, y) >= 7));
+}
+
+function commonPrefix(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
 }

@@ -8,6 +8,19 @@
 export { ResearchModule } from './research.module';
 export { ResearchService } from './service/research.service';
 export { ResearchQueryService } from './service/research-query.service';
+export { PaperEvidenceService } from './service/paper-evidence.service';
+export {
+  estimateTokens,
+  contentTerms,
+  EVIDENCE_SELECTION_VERSION,
+} from './service/evidence-selection';
+export type {
+  EvidenceExcerpt,
+  EvidencePack,
+  EvidenceRequest,
+  EvidenceResult,
+  SectionKind,
+} from './model/paper-evidence.model';
 export type { FailedAnalysisView } from './service/research-query.service';
 export type { ResearchPaperView, ResearchQuery } from './model/research-paper-view.model';
 export type { DailyResearchRequest } from './model/research-request.model';

@@ -48,6 +48,41 @@ export class OpenAlexClient {
       .map((work) => mapOpenAlexWork(work))
       .filter((record): record is AcademicRecord => record !== null);
   }
+
+  /** One metadata request for one work: where (if anywhere) its open-access PDF is. */
+  async openAccessLocation(openAlexId: string): Promise<OpenAccessLocation | null> {
+    if (!/^W\d+$/.test(openAlexId)) return null;
+    const params = new URLSearchParams({ select: 'open_access,best_oa_location' });
+    if (this.mailto) params.set('mailto', this.mailto);
+    const body = await getText(
+      this.fetchFn,
+      `${BASE_URL}/${openAlexId}?${params.toString()}`,
+      this.http,
+    );
+    return mapOpenAccess(JSON.parse(body) as OpenAlexOaWork);
+  }
+}
+
+/** A legally accessible open-access copy as OpenAlex reports it (never a paywalled publisher PDF). */
+export interface OpenAccessLocation {
+  pdfUrl: string;
+  license: string | null;
+}
+
+interface OpenAlexOaWork {
+  open_access?: { is_oa?: boolean | null } | null;
+  best_oa_location?: {
+    pdf_url?: string | null;
+    license?: string | null;
+    is_oa?: boolean | null;
+  } | null;
+}
+
+/** OpenAlex's best open-access location with a PDF, only when the work is marked open access. */
+export function mapOpenAccess(work: OpenAlexOaWork): OpenAccessLocation | null {
+  const location = work.best_oa_location;
+  if (!work.open_access?.is_oa || location?.is_oa === false || !location?.pdf_url) return null;
+  return { pdfUrl: location.pdf_url, license: location.license ?? null };
 }
 
 export function mapOpenAlexWork(work: OpenAlexWork): AcademicRecord | null {

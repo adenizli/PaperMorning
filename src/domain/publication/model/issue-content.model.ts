@@ -10,8 +10,11 @@ import type { OutlookReportModel } from './outlook-report.model';
  * `edition` (coverage window vs. cadence) and `frontPage`. Every v3 field is optional and the
  * legacy fields (cover, intro, toc, sections) stay filled, so existing readers keep working.
  * Readers of the snapshot (web, PDF) must keep accepting v1 and v2 snapshots unchanged.
+ * v4 (article-v6): `source.coverage` may be ABSTRACT_AND_EXCERPTS (abstract plus selected
+ * full-text passages; never FULL_TEXT) and `source.excerpts` lists the inspected passages with
+ * section and page. Both are additive; v1-v3 snapshots are read unchanged.
  */
-export const ISSUE_CONTENT_SCHEMA_VERSION = 3;
+export const ISSUE_CONTENT_SCHEMA_VERSION = 4;
 export const OUTLOOK_CONTENT_KEY = 'outlook';
 
 export type ArticleRole = 'COVER' | 'FEATURE' | 'BRIEF';
@@ -54,6 +57,8 @@ export interface IssueArticle {
     publicationStatus: PublicationStatus;
     coverage: ContentCoverage;
     references: SourceReferenceModel[];
+    /** v4: the full-text passages the article was written with (ABSTRACT_AND_EXCERPTS only). */
+    excerpts?: { ref: string; section: string | null; page: number | null }[];
   };
   provenance: { analysisId: string; variantId: string; paperId: string; paperVersionId: string };
 }

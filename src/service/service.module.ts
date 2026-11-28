@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AcademicSourceModule } from './academic-source/academic-source.module';
+import { DocumentModule } from './document/document.module';
 import { LlmModule } from './llm/llm.module';
 import { FileStorageModule } from './file-storage/file-storage.module';
 import { MailModule } from './mail/mail.module';
@@ -11,6 +12,7 @@ import { PersistenceModule } from './persistence/persistence.module';
   imports: [
     PersistenceModule,
     AcademicSourceModule,
+    DocumentModule,
     LlmModule,
     PdfModule,
     FileStorageModule,
@@ -19,6 +21,7 @@ import { PersistenceModule } from './persistence/persistence.module';
   exports: [
     PersistenceModule,
     AcademicSourceModule,
+    DocumentModule,
     LlmModule,
     PdfModule,
     FileStorageModule,

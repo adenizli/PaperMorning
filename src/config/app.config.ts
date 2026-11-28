@@ -24,7 +24,35 @@ export class AppConfig {
     readonly storage: StorageConfig,
     readonly mail: MailConfig,
     readonly scheduler: SchedulerConfig,
+    readonly evidence: EvidenceConfig,
   ) {}
+}
+
+/**
+ * Adaptive evidence: after editorial selection, selected open-access full-text passages may be
+ * added to an article's writing call. Off by default; the operator enables outbound retrieval
+ * (EVIDENCE_RETRIEVAL_ENABLED=true) after the acceptance checks in docs/OPERATIONS.md.
+ */
+export interface EvidenceConfig {
+  enabled: boolean;
+  /** Estimated tokens of excerpts added to one article (half pages get half). */
+  maxTokensPerArticle: number;
+  /** Estimated excerpt tokens added to one edition in total. */
+  maxTokensPerEdition: number;
+  /** Papers whose full text may be retrieved per edition. */
+  maxPapersPerEdition: number;
+  maxDocumentBytes: number;
+  fetchTimeoutMs: number;
+  maxRedirects: number;
+  maxPages: number;
+  /** Characters of body text kept per extracted document. */
+  maxChars: number;
+  extractionTimeoutMs: number;
+  extractionHeapMb: number;
+  /** A failed or unavailable retrieval is not attempted again before this many hours. */
+  retryAfterHours: number;
+  /** Extracted text not used for this many days is deleted (selected excerpts are kept). */
+  retentionDays: number;
 }
 
 export interface SchedulerConfig {
@@ -351,7 +379,32 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
       lateWindowMinutes: read.int('SCHEDULER_LATE_WINDOW_MINUTES', 120, 0, 720),
       preparationConcurrency: read.int('SCHEDULER_PREPARATION_CONCURRENCY', 2, 1, 8),
     },
+    {
+      enabled: read.bool('EVIDENCE_RETRIEVAL_ENABLED', false),
+      maxTokensPerArticle: read.int('EVIDENCE_MAX_TOKENS_PER_ARTICLE', 2500, 0, 10_000),
+      maxTokensPerEdition: read.int('EVIDENCE_MAX_TOKENS_PER_EDITION', 5000, 0, 40_000),
+      maxPapersPerEdition: read.int('EVIDENCE_MAX_PAPERS', 2, 0, 8),
+      maxDocumentBytes: read.int(
+        'DOCUMENT_MAX_BYTES',
+        20 * 1024 * 1024,
+        64 * 1024,
+        100 * 1024 * 1024,
+      ),
+      fetchTimeoutMs: read.int('DOCUMENT_FETCH_TIMEOUT_MS', 30_000, 1_000, 300_000),
+      maxRedirects: read.int('DOCUMENT_MAX_REDIRECTS', 3, 0, 5),
+      maxPages: read.int('DOCUMENT_MAX_PAGES', 60, 1, 500),
+      maxChars: read.int('DOCUMENT_MAX_CHARS', 300_000, 10_000, 2_000_000),
+      extractionTimeoutMs: read.int('DOCUMENT_EXTRACTION_TIMEOUT_MS', 30_000, 1_000, 300_000),
+      extractionHeapMb: read.int('DOCUMENT_EXTRACTION_HEAP_MB', 256, 64, 2048),
+      retryAfterHours: read.int('DOCUMENT_RETRY_AFTER_HOURS', 24, 1, 24 * 30),
+      retentionDays: read.int('DOCUMENT_TEXT_RETENTION_DAYS', 90, 1, 3650),
+    },
   );
+  if (config.evidence.maxTokensPerArticle > config.evidence.maxTokensPerEdition) {
+    read.problems.push(
+      'EVIDENCE_MAX_TOKENS_PER_ARTICLE must not exceed EVIDENCE_MAX_TOKENS_PER_EDITION',
+    );
+  }
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(config.scheduler.prepareLocalTime)) {
     read.problems.push('SCHEDULER_PREPARE_LOCAL_TIME must be HH:mm');
   } else if (config.scheduler.prepareLocalTime >= config.scheduler.deliveryLocalTime) {

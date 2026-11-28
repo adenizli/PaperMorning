@@ -91,8 +91,8 @@ const REPORTED =
 
 describe('article-v2 evidence grounding (first issue regression: 9 of 10 combinations)', () => {
   it('is a new prompt/schema version, so article-v1 variants are never reused', () => {
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v5');
-    expect(ARTICLE_SCHEMA_VERSION).toBe(3);
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v6');
+    expect(ARTICLE_SCHEMA_VERSION).toBe(4);
   });
 
   it('instructs reported / unknown / interpretation separation with the actual example', () => {
@@ -215,7 +215,7 @@ describe('article-v3 / outlook-v3: scope of absence for abstract-only sources', 
   });
 
   it('instructs the distinction with the published sentence as the counter-example', () => {
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v5');
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v6');
     expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${PUBLISHED}" yanlış`);
     expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${CORRECT}" doğru`);
     expect(ARTICLE_SYSTEM_PROMPT).toContain('hipotez');

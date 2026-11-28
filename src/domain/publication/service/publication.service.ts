@@ -9,11 +9,17 @@ import {
   TopicPriority,
 } from '../../account';
 import { LlmService } from '../../../service/llm/llm.service';
-import { ResearchQueryService, ResearchRunStatus, ResearchService } from '../../research';
+import {
+  PaperEvidenceService,
+  ResearchQueryService,
+  ResearchRunStatus,
+  ResearchService,
+} from '../../research';
 import type { ResearchPaperView } from '../../research';
 import { shiftDate } from '../../../common/time/calendar-date';
 import { IssueModel, IssueStatus } from '../model/issue.model';
 import {
+  EvidenceDecision,
   PublicationCheckpoint,
   PublicationRunModel,
   PublicationStage,
@@ -21,11 +27,15 @@ import {
   formatOf,
 } from '../model/publication-run.model';
 import { PublicationRunRepositoryService } from '../repository/publication-run-repository.service';
-import { ArticleWritingService } from './article-writing.service';
+import { ARTICLE_PROMPT_VERSION, ArticleWritingService } from './article-writing.service';
 import { EditorialService } from './editorial.service';
+import { evidenceGaps, planEvidence } from './evidence-planner';
 import { ComposedArticle, IssueService } from './issue.service';
 import { OUTLOOK_PROMPT_VERSION, OutlookService } from './outlook.service';
 import { PublicationError } from './publication-error';
+
+/** Below this, a slice of the edition's evidence budget is not worth a passage. */
+const MIN_EVIDENCE_TOKENS = 200;
 
 /** Bounded wait for another worker's in-flight research run of the same topic/day. */
 const RESEARCH_WAIT_MS = 20 * 60_000;
@@ -59,6 +69,7 @@ export class PublicationService {
     private readonly issues: IssueService,
     private readonly runs: PublicationRunRepositoryService,
     private readonly llm: LlmService,
+    private readonly evidence: PaperEvidenceService,
   ) {}
 
   async prepareIssue(userId: string, issueDate: string): Promise<PrepareResult> {
@@ -82,6 +93,7 @@ export class PublicationService {
       issueDate,
       publication.leaseSeconds,
       publication.maxPreparationAttempts,
+      ARTICLE_PROMPT_VERSION,
     );
     switch (claim.outcome) {
       case 'COMPLETED':
@@ -201,6 +213,8 @@ export class PublicationService {
       }
       const byId = new Map(candidates.map((c) => [c.analysisId, c]));
       const selection = await this.fitBudget(plan.selection, byId, language, leadLevelOf(profile));
+      // A fresh selection gets a fresh evidence plan (never one left from an earlier attempt).
+      delete checkpoint.evidence;
       const fullPages = selection.filter((s) => formatOf(s) === 'FULL_PAGE').length;
       this.logger.log(
         `Edition ${profile.reader.userId}/${issueDate}: ${selection.length} article(s) (${fullPages} full page) from ${plan.considered} candidate(s); ${plan.belowFloor} below the floor; ${plan.selection.length - selection.length} dropped for budget`,
@@ -212,18 +226,41 @@ export class PublicationService {
     const selection: SelectedArticle[] = checkpoint.selection;
     const views = await this.loadViews(selection, topicKeys);
 
-    // Cached variants return immediately (no LLM call); only missing ones are written.
+    // Articles this run already finished are reused as checkpointed, even across a prompt
+    // upgrade (they passed the checks of their version; the issue is not frozen yet).
     checkpoint.variantIds ??= {};
+    const finished = await this.writer.findFinished(checkpoint.variantIds, selection, language);
+
+    // Adaptive evidence, decided per selection and checkpointed: a resumed run writes with exactly
+    // the same passages. Only articles still to be written are considered; the plan is refreshed
+    // only for an article whose writing has since failed a grounding check.
+    const pending = selection.filter((item) => !finished.has(item.analysisId));
+    if (
+      this.evidence.isEnabled() &&
+      (!checkpoint.evidence ||
+        (await this.groundingFailedSincePlan(pending, checkpoint.evidence, views, language)))
+    ) {
+      checkpoint.evidence = await this.attachEvidence(
+        pending,
+        views,
+        language,
+        profile,
+        lease,
+        checkpoint.evidence,
+      );
+      run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
+    }
+
+    // Cached variants return immediately (no LLM call); only missing ones are written.
     const articles: ComposedArticle[] = [];
     for (const item of selection) {
       const view = views.get(item.analysisId)!;
       await lease.assertHeld(); // never pay for a run another worker owns
-      const variant = await this.writer.getOrWrite(
-        view,
-        language,
-        item.knowledgeLevel,
-        formatOf(item),
-      );
+      const variant =
+        finished.get(item.analysisId) ??
+        (await this.writer.getOrWrite(view, language, item.knowledgeLevel, formatOf(item), {
+          evidence: checkpoint.evidence?.[item.analysisId]?.pack ?? null,
+        }));
       articles.push({ selection: item, view, variant });
       if (checkpoint.variantIds[item.analysisId] !== variant.id) {
         checkpoint.variantIds[item.analysisId] = variant.id;
@@ -313,22 +350,7 @@ export class PublicationService {
     let picked = [...selection];
     let needed = 0;
     while (picked.length > 0) {
-      needed = 0;
-      for (const item of picked) {
-        const view = views.get(item.analysisId)!;
-        const format = formatOf(item);
-        if (!(await this.writer.isCached(view, language, item.knowledgeLevel, format))) {
-          needed += this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format);
-        }
-      }
-      needed += await this.outlook.plannedCostUsd(
-        picked.map((item, index) => ({
-          paperKey: `P${index + 1}`,
-          view: views.get(item.analysisId)!,
-        })),
-        language,
-        level,
-      );
+      needed = await this.neededUsd(picked, picked, views, language, level);
       if (needed <= remainingUsd) return picked;
       picked = picked.slice(0, -1);
     }
@@ -337,6 +359,149 @@ export class PublicationService {
       `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; even the lead story needs up to ${needed.toFixed(4)} USD`,
       true,
     );
+  }
+
+  /** An article without passages whose writing failed a grounding check after the plan. */
+  private async groundingFailedSincePlan(
+    pending: SelectedArticle[],
+    plan: Record<string, EvidenceDecision>,
+    views: Map<string, ResearchPaperView>,
+    language: string,
+  ): Promise<boolean> {
+    for (const item of pending) {
+      const decision = plan[item.analysisId];
+      if (decision?.status === 'ATTACHED' || decision?.gaps.includes('GROUNDING_FAILURE')) continue;
+      const view = views.get(item.analysisId)!;
+      const issues = await this.writer.priorIssues(view, language, item.knowledgeLevel);
+      if (evidenceGaps(view, issues).includes('GROUNDING_FAILURE')) return true;
+    }
+    return false;
+  }
+
+  /** Worst-case cost of writing `toWrite` (uncached only) plus the edition's Ufuk Raporu. */
+  private async neededUsd(
+    edition: SelectedArticle[],
+    toWrite: SelectedArticle[],
+    views: Map<string, ResearchPaperView>,
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<number> {
+    let needed = 0;
+    for (const item of toWrite) {
+      const view = views.get(item.analysisId)!;
+      const format = formatOf(item);
+      if (!(await this.writer.isCached(view, language, item.knowledgeLevel, format))) {
+        needed += this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format);
+      }
+    }
+    return (
+      needed +
+      (await this.outlook.plannedCostUsd(
+        edition.map((item, index) => ({
+          paperKey: `P${index + 1}`,
+          view: views.get(item.analysisId)!,
+        })),
+        language,
+        level,
+      ))
+    );
+  }
+
+  /**
+   * Deterministic evidence gaps -> at most `maxPapersPerEdition` papers get selected full-text
+   * passages, within the per-article and per-edition token limits and only while the daily
+   * budget can reserve the extra input on top of everything this edition still has to write.
+   * Retrieval never calls Claude and never fails the run: any problem leaves the article on its
+   * abstract.
+   */
+  private async attachEvidence(
+    allPending: SelectedArticle[],
+    views: Map<string, ResearchPaperView>,
+    language: string,
+    profile: ReaderProfileModel,
+    lease: RunLease,
+    previous: Record<string, EvidenceDecision> = {},
+  ): Promise<Record<string, EvidenceDecision>> {
+    const limits = this.config.evidence;
+    // Passages already attached stay exactly as checkpointed and count against the limits.
+    const kept = Object.entries(previous).filter(([, d]) => d.status === 'ATTACHED');
+    const pending = allPending.filter((item) => previous[item.analysisId]?.status !== 'ATTACHED');
+    const issues = new Map(
+      await Promise.all(
+        pending.map(
+          async (item) =>
+            [
+              item.analysisId,
+              await this.writer.priorIssues(
+                views.get(item.analysisId)!,
+                language,
+                item.knowledgeLevel,
+              ),
+            ] as const,
+        ),
+      ),
+    );
+    const decisions: Record<string, EvidenceDecision> = Object.fromEntries(kept);
+    for (const item of pending) {
+      const gaps = evidenceGaps(views.get(item.analysisId)!, issues.get(item.analysisId) ?? []);
+      decisions[item.analysisId] = {
+        status: 'NONE',
+        gaps,
+        reason:
+          gaps.length === 0 ? 'Abstract evidence sufficient' : 'Not prioritised for full text',
+      };
+    }
+    const candidates = planEvidence(pending, views, issues, limits.maxTokensPerArticle);
+    if (candidates.length === 0) return decisions;
+
+    const { remainingUsd } = await this.llm.budgetStatus();
+    let slack =
+      remainingUsd -
+      (await this.neededUsd(allPending, allPending, views, language, leadLevelOf(profile)));
+    let papers = kept.length;
+    let tokens = kept.reduce((sum, [, d]) => sum + (d.pack?.tokens ?? 0), 0);
+    for (const candidate of candidates) {
+      const { item } = candidate;
+      const decision = decisions[item.analysisId];
+      const room = Math.min(candidate.request.maxTokens, limits.maxTokensPerEdition - tokens);
+      if (papers >= limits.maxPapersPerEdition) {
+        decision.reason = `Edition limit of ${limits.maxPapersPerEdition} retrieved paper(s) reached`;
+        continue;
+      }
+      if (room < MIN_EVIDENCE_TOKENS) {
+        decision.reason = `Edition evidence budget of ${limits.maxTokensPerEdition} tokens used`;
+        continue;
+      }
+      const view = views.get(item.analysisId)!;
+      await lease.assertHeld();
+      let result;
+      try {
+        result = await this.evidence.getEvidence(view, { ...candidate.request, maxTokens: room });
+      } catch (error) {
+        if (error instanceof ClaimLostError) throw error;
+        result = { status: 'FAILED' as const, reason: (error as Error).message };
+      }
+      if (result.status !== 'ATTACHED') {
+        decision.reason = `${result.status}: ${result.reason}`.slice(0, 300);
+        continue;
+      }
+      const format = formatOf(item);
+      const extraUsd =
+        this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format, result.pack) -
+        this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format);
+      if (extraUsd > slack) {
+        decision.reason = `Daily budget leaves ${Math.max(0, slack).toFixed(4)} USD; the excerpts need up to ${extraUsd.toFixed(4)} USD more`;
+        continue;
+      }
+      slack -= extraUsd;
+      papers++;
+      tokens += result.pack.tokens;
+      decisions[item.analysisId] = { status: 'ATTACHED', gaps: candidate.gaps, pack: result.pack };
+    }
+    this.logger.log(
+      `Evidence ${profile.reader.userId}: ${papers} paper(s) with full-text excerpts (~${tokens} tokens) of ${candidates.length} with a gap; ${pending.length - candidates.length} on the abstract alone`,
+    );
+    return decisions;
   }
 
   private async loadViews(
