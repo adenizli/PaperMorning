@@ -6,11 +6,19 @@ import { fingerprint, sha256Hex } from '../../../common/text/fingerprint';
 import { safeHttpUrl } from '../../../common/text/escape-html';
 import { findTopic } from '../../../common/topic/topic-catalog';
 import { FILE_STORAGE, FileStorage } from '../../../service/file-storage/file-storage';
-import { PDF_RENDERER, PdfRenderer } from '../../../service/pdf/pdf-renderer';
+import { PDF_RENDERER, PdfRenderError, PdfRenderer } from '../../../service/pdf/pdf-renderer';
 import type { ResearchPaperView } from '../../research';
-import type { ArticleVariantModel } from '../model/article-variant.model';
+import { shiftDate } from '../../../common/time/calendar-date';
+import {
+  ArticleSection,
+  ArticleVariantModel,
+  EditorialArticleContent,
+  isEditorialContent,
+} from '../model/article-variant.model';
 import type { FeedbackModel, FeedbackValue } from '../model/feedback.model';
 import {
+  FrontPage,
+  FrontPageStory,
   ISSUE_CONTENT_SCHEMA_VERSION,
   IssueArticle,
   IssueContentModel,
@@ -18,7 +26,7 @@ import {
 } from '../model/issue-content.model';
 import { IssueModel, IssueStatus, IssueSummary } from '../model/issue.model';
 import type { OutlookReportModel } from '../model/outlook-report.model';
-import type { SelectedArticle } from '../model/publication-run.model';
+import { formatOf, SelectedArticle } from '../model/publication-run.model';
 import { FeedbackRepositoryService } from '../repository/feedback-repository.service';
 import { IssueRepositoryService } from '../repository/issue-repository.service';
 import { PublicationError } from './publication-error';
@@ -64,10 +72,12 @@ export class IssueService {
     articles: ComposedArticle[];
     outlook: OutlookReportModel;
     generatedAt: Date;
+    /** Editorial coverage window in days (default 7); the cadence stays daily. */
+    coverageDays?: number;
   }): IssueContentModel {
     const articles: IssueArticle[] = params.articles.map(({ selection, view, variant }, index) => {
-      const article = variant.content!;
-      return {
+      const content = variant.content!;
+      const base = {
         key: `a${index + 1}`,
         paperKey: `P${index + 1}`,
         role: selection.role,
@@ -75,12 +85,6 @@ export class IssueService {
         topicLabel: findTopic(selection.topicKey)?.labelTr ?? selection.topicKey,
         priority: selection.priority,
         knowledgeLevel: selection.knowledgeLevel,
-        headline: article.headline,
-        dek: article.dek,
-        whyItMatters: article.whyItMatters,
-        sections: article.sections,
-        glossary: article.glossary,
-        ...(article.notReported ? { notReported: article.notReported } : {}),
         source: {
           title: view.title,
           authors: view.authors,
@@ -96,6 +100,38 @@ export class IssueService {
           paperId: view.paperId,
           paperVersionId: view.paperVersionId,
         },
+      };
+      if (isEditorialContent(content)) {
+        return {
+          ...base,
+          format: content.format,
+          headline: content.headline,
+          dek: content.lede,
+          whyItMatters: content.whyItMatters,
+          sections: legacySections(content),
+          glossary: content.glossary,
+          notReported: content.notReported,
+          body: {
+            context: content.context,
+            contribution: content.contribution,
+            findings: content.findings,
+            limitations: content.limitations,
+          },
+          keyFigures: content.keyFigures,
+          teaser: content.teaser,
+        };
+      }
+      // A pre-v4 variant (only reachable from an older checkpoint): sectioned text, unchanged.
+      return {
+        ...base,
+        format: formatOf(selection),
+        headline: content.headline,
+        dek: content.dek,
+        whyItMatters: content.whyItMatters,
+        sections: content.sections,
+        glossary: content.glossary,
+        ...(content.notReported ? { notReported: content.notReported } : {}),
+        teaser: content.dek,
       };
     });
     const cover = articles[0];
@@ -114,6 +150,15 @@ export class IssueService {
       );
     }
 
+    const fallbackIntro =
+      articles.length === 1
+        ? `Bu sayıda tek bir araştırma var (${topicLabels.join(', ')}): “${cover.headline}”. Sayı, bu çalışmayı eleştirel olarak değerlendiren Ufuk Raporu ile kapanıyor.`
+        : `Bu sayıda ${articles.length} araştırma var (${topicLabels.join(', ')}). Kapak dosyası: “${cover.headline}”. Sayı, çalışmaları birlikte değerlendiren Ufuk Raporu ile kapanıyor.`;
+    const overview = params.outlook.weekOverview ?? {
+      statement: fallbackIntro,
+      paperKeys: articles.map((a) => a.paperKey),
+    };
+    const coverageDays = params.coverageDays ?? 7;
     const content: IssueContentModel = {
       schemaVersion: ISSUE_CONTENT_SCHEMA_VERSION,
       publicationName: PUBLICATION_NAME,
@@ -121,16 +166,24 @@ export class IssueService {
       issueNumber: params.issueNumber,
       language: params.language,
       generatedAt: params.generatedAt.toISOString(),
-      cover: { headline: cover.headline, dek: cover.dek, articleKey: cover.key },
-      intro:
-        articles.length === 1
-          ? `Bu sayıda tek bir araştırma var (${topicLabels.join(', ')}): “${cover.headline}”. Sayı, bu çalışmayı eleştirel olarak değerlendiren Ufuk Raporu ile kapanıyor.`
-          : `Bu sayıda ${articles.length} araştırma var (${topicLabels.join(', ')}). Kapak dosyası: “${cover.headline}”. Sayı, çalışmaları birlikte değerlendiren Ufuk Raporu ile kapanıyor.`,
+      cover: {
+        headline: cover.headline,
+        dek: cover.teaser ?? cover.dek,
+        articleKey: cover.key,
+      },
+      intro: overview.statement,
       toc: [
         ...articles.map((a) => ({ key: a.key, title: a.headline, kind: 'ARTICLE' as const })),
         { key: OUTLOOK_CONTENT_KEY, title: params.outlook.title, kind: 'OUTLOOK' as const },
       ],
       articles,
+      edition: {
+        number: params.issueNumber,
+        coverage: { from: shiftDate(params.issueDate, -coverageDays), until: params.issueDate },
+        coverageDays,
+        cadence: 'DAILY',
+      },
+      frontPage: buildFrontPage(articles, overview, params.outlook.teaser),
       outlook: params.outlook,
       editorialNotes: notes,
     };
@@ -207,7 +260,11 @@ export class IssueService {
     try {
       pdf = await this.pdfRenderer.render(issue.content);
     } catch (error) {
-      throw new PublicationError('PDF_RENDER_FAILED', (error as Error).message, true);
+      throw new PublicationError(
+        'PDF_RENDER_FAILED',
+        (error as Error).message,
+        !(error instanceof PdfRenderError) || error.retryable,
+      );
     }
     assertPdf(pdf);
 
@@ -272,6 +329,10 @@ export class IssueService {
 
   listUsedPaperIds(userId: string, beforeDate: string): Promise<string[]> {
     return this.issues.listUsedPaperIds(userId, beforeDate);
+  }
+
+  listUsedPaperTitles(userId: string, beforeDate: string): Promise<string[]> {
+    return this.issues.listUsedPaperTitles(userId, beforeDate);
   }
 
   listForUser(userId: string): Promise<IssueSummary[]> {
@@ -366,6 +427,8 @@ export function validateIssueContent(content: IssueContentModel): void {
   const paperKeys = new Set(content.articles.map((a) => a.paperKey));
   const cited = [
     content.outlook.synthesis,
+    ...(content.outlook.emergingDirections ?? []),
+    ...(content.outlook.weekOverview ? [content.outlook.weekOverview] : []),
     ...content.outlook.evidence,
     ...content.outlook.inferences,
     ...(content.outlook.contrasts ?? []),
@@ -377,6 +440,87 @@ export function validateIssueContent(content: IssueContentModel): void {
     problems.push(
       `Ufuk Raporu cites papers not in this issue: ${[...new Set(unknown)].join(', ')}`,
     );
+  if (content.frontPage) problems.push(...frontPageProblems(content));
   if (problems.length > 0)
     throw new PublicationError('INVALID_SNAPSHOT', problems.join('; '), false);
+}
+
+/** Every front-page item must point at a real article of this issue, never at an invented story. */
+function frontPageProblems(content: IssueContentModel): string[] {
+  const problems: string[] = [];
+  const front = content.frontPage!;
+  const byKey = new Map(content.articles.map((a) => [a.key, a]));
+  const stories = [front.lead, ...front.stories];
+  if (front.lead.articleKey !== content.articles[0]?.key) {
+    problems.push('front-page lead must be the first article');
+  }
+  const seen = new Set<string>();
+  for (const story of stories) {
+    const article = byKey.get(story.articleKey);
+    if (!article) problems.push(`front page references unknown article ${story.articleKey}`);
+    else if (article.paperKey !== story.paperKey) {
+      problems.push(`front page story ${story.articleKey} cites ${story.paperKey}, not its paper`);
+    }
+    if (seen.has(story.articleKey)) problems.push(`front page repeats ${story.articleKey}`);
+    seen.add(story.articleKey);
+    if (!story.teaser.trim()) problems.push(`front page story ${story.articleKey} has no teaser`);
+  }
+  for (const figure of front.figures) {
+    const article = byKey.get(figure.articleKey);
+    const grounded = article?.keyFigures?.some(
+      (k) => k.value === figure.value && k.label === figure.label,
+    );
+    if (!grounded || article?.paperKey !== figure.paperKey) {
+      problems.push(`front page figure "${figure.value}" is not one of its article's key figures`);
+    }
+  }
+  const paperKeys = new Set(content.articles.map((a) => a.paperKey));
+  const unknown = front.overview.paperKeys.filter((k) => !paperKeys.has(k));
+  if (unknown.length > 0)
+    problems.push(`front page overview cites unknown papers ${unknown.join(', ')}`);
+  return problems;
+}
+
+/**
+ * The editorial front page, built deterministically from the selected articles: the lead story,
+ * the other stories' teasers, at most three grounded figures (one per FULL_PAGE article, lead
+ * first) and the Ufuk Raporu teaser. Nothing here is generated separately, so nothing can be
+ * invented.
+ */
+export function buildFrontPage(
+  articles: IssueArticle[],
+  overview: { statement: string; paperKeys: string[] },
+  outlookTeaser: string,
+): FrontPage {
+  const story = (a: IssueArticle): FrontPageStory => ({
+    articleKey: a.key,
+    paperKey: a.paperKey,
+    format: a.format ?? (a.role === 'BRIEF' ? 'HALF_PAGE' : 'FULL_PAGE'),
+    topicLabel: a.topicLabel,
+    headline: a.headline,
+    teaser: a.teaser ?? a.dek,
+  });
+  const [lead, ...rest] = articles;
+  return {
+    lead: story(lead),
+    stories: rest.map(story),
+    overview: { statement: overview.statement, paperKeys: [...new Set(overview.paperKeys)] },
+    figures: articles
+      .filter((a) => a.format === 'FULL_PAGE' && a.keyFigures?.length)
+      .map((a) => ({ articleKey: a.key, paperKey: a.paperKey, ...a.keyFigures![0] }))
+      .slice(0, 3),
+    outlookTeaser,
+  };
+}
+
+/** Compatibility view for existing web clients that read the sectioned article API. */
+function legacySections(content: EditorialArticleContent): ArticleSection[] {
+  const sections: ArticleSection[] = [];
+  if (content.context) sections.push({ key: 'problem', heading: 'Bağlam', body: content.context });
+  if (content.contribution) {
+    sections.push({ key: 'new', heading: 'Yenilik', body: content.contribution });
+  }
+  sections.push({ key: 'evidence', heading: 'Bulgular', body: content.findings });
+  sections.push({ key: 'limits', heading: 'Kanıtın sınırları', body: content.limitations });
+  return sections;
 }

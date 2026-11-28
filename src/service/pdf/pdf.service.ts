@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { chromium, type Browser } from 'playwright';
 import { AppConfig } from '../../config/app.config';
@@ -56,11 +58,36 @@ export class PdfService implements PdfRenderer, OnModuleInit {
         executablePath: this.config.pdf.executablePath,
         timeout: timeoutMs,
       });
-      const context = await browser.newContext({ javaScriptEnabled: false, offline: true });
+      const context = await browser.newContext({
+        javaScriptEnabled: false,
+        offline: true,
+        viewport: { width: 672, height: 1000 },
+      });
       await context.route('**/*', (route) => route.abort('blockedbyclient'));
       const page = await context.newPage();
       await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs });
       await page.emulateMedia({ media: 'print' });
+      // The document stays script-disabled. Playwright measures trusted template slots after
+      // fonts resolve, then fits up to a readable lower bound without clipping source text.
+      const unfit = await page.evaluate(async () => {
+        await document.fonts.ready;
+        for (const slot of Array.from(document.querySelectorAll<HTMLElement>('.print-slot'))) {
+          const content = slot.querySelector<HTMLElement>('.slot-content')!;
+          const style = getComputedStyle(slot);
+          const available =
+            slot.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+          let zoom = 100;
+          while (content.getBoundingClientRect().height > available && zoom > 76) {
+            zoom -= 2;
+            content.style.zoom = `${zoom}%`;
+          }
+          if (content.getBoundingClientRect().height > available) {
+            return slot.querySelector('article')?.id ?? 'cover';
+          }
+        }
+        return null;
+      });
+      if (unfit) throw new PdfRenderError(`Content cannot fit its print slot: ${unfit}`, false);
       return page.pdf({
         format: 'A4',
         printBackground: true,

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import type { IssueContentModel } from '../../../src/domain/publication/model/issue-content.model';
 import { PdfService } from '../../../src/service/pdf/pdf.service';
+import { releaseEdition } from '../../fixtures/release-editions';
 import { firstIssueLike, multiPaperV2, singlePaperV2 } from '../../fixtures/print-fixtures';
 import { inspectPdf, PdfInspection } from '../../support/pdf-text';
 import { testConfig } from '../../support/test-config';
@@ -9,11 +10,11 @@ import { testConfig } from '../../support/test-config';
 jest.setTimeout(180_000);
 
 /**
- * issue-print-v3 on real Chromium: page counts, bookmarks, links and Turkish text for one-, two-
+ * issue-print-v5 on real Chromium: page counts, bookmarks, links and Turkish text for one-, two-
  * and multi-paper issues. Set PM_PRINT_QA_DIR to also keep each PDF and per-page PNGs for visual
  * inspection.
  */
-describe('print layout (real Chromium, issue-print-v3)', () => {
+describe('print layout (real Chromium, issue-print-v5)', () => {
   const service = new PdfService(testConfig());
   const qaDir = process.env.PM_PRINT_QA_DIR;
 
@@ -49,6 +50,52 @@ describe('print layout (real Chromium, issue-print-v3)', () => {
   });
   const rendered: PdfInspection[] = [];
 
+  it.each([
+    [1, [1], 2],
+    [3, [2, 3, 3], 4],
+    [6, [2, 3, 4, 5, 5, 6], 7],
+  ] as const)(
+    'release edition with %i articles uses physical A4 slots',
+    async (count, pages, reportPage) => {
+      const content = releaseEdition(count);
+      const renderOptions = { preview: { note: 'QA ÖNİZLEMESİ · Yayın öncesi dizgi örneği' } };
+      const pdf = await service.render(content, renderOptions);
+      const doc = inspectPdf(pdf);
+      rendered.push(doc);
+      for (const [i, a] of content.articles.entries()) {
+        const target = pages[i] - 1;
+        expect(doc.links[target]).toContain(a.source.references[0].url);
+        // The source, body and final limitations must all be on the article's physical page.
+        expect(doc.pageTexts[target].replace(/\s+/g, ' ')).toContain(a.headline);
+        expect(doc.pageTexts[target].replace(/\s+/g, ' ')).toContain(a.body!.limitations);
+      }
+      expect(pageOf(doc, 'Büyük resim:')).toBe(reportPage);
+      expect(pageOf(doc, 'Somut ilk adım')).toBe(doc.pages);
+      expect(doc.outline[0].items.map((n) => n.title)).toEqual([
+        ...content.articles.map((a) => a.headline),
+        content.outlook.title,
+      ]);
+      if (qaDir) {
+        // Freeze only Chromium's volatile document timestamps on exported QA artifacts. The
+        // replacement is byte-for-byte the same length, preserving PDF xref and outline offsets.
+        const normalize = (bytes: Buffer) =>
+          Buffer.from(
+            bytes
+              .toString('latin1')
+              .replace(
+                /(\/(?:CreationDate|ModDate) \(D:)\d{14}/g,
+                (_, prefix: string) => prefix + '20261128030000',
+              ),
+            'latin1',
+          );
+        const sample = normalize(pdf);
+        expect(normalize(await service.render(content, renderOptions))).toEqual(sample);
+        mkdirSync(qaDir, { recursive: true });
+        writeFileSync(join(qaDir, `PaperMorning-RC-${count}.pdf`), sample);
+      }
+    },
+  );
+
   it('one paper (first-issue volume, v1 snapshot): a compact briefing instead of nine pages', async () => {
     const content = firstIssueLike();
     const doc = await render('single-v1-first-issue-volume', content);
@@ -78,7 +125,8 @@ describe('print layout (real Chromium, issue-print-v3)', () => {
     const used = [...new Set(JSON.stringify(content).match(/[çğıöşüÇĞİÖŞÜ]/g))];
     expect(used.length).toBeGreaterThanOrEqual(10);
     for (const letter of used) expect(text).toContain(letter);
-    expect(text).toContain('Kaynakta belirtilmeyenler'.toLocaleUpperCase('tr-TR'));
+    // pdf.js may split the letter-spaced uppercase heading ("ÖZET TE"): compare without spaces.
+    expect(text.replace(/\s+/g, '')).toContain('ÖZETTEBELİRTİLMEYENLER');
     expect(text).toContain('Bu çalışmanın değerlendirmesi');
     // Bookmarks: brand > [headline > sections, report > subsections]; no duplicates per level.
     expect(doc.outline.map((n) => n.title)).toEqual(['PaperMorning']);

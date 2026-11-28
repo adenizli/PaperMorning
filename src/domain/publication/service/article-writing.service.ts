@@ -3,7 +3,10 @@ import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import { AppConfig } from '../../../config/app.config';
 import { ContentCoverage, PublicationStatus } from '../../../common/enum/research.enum';
 import { fingerprint } from '../../../common/text/fingerprint';
-import { findAbsenceInferences } from '../../../common/text/evidence-grounding';
+import {
+  findAbsenceInferences,
+  findStudyScopeAbsenceClaims,
+} from '../../../common/text/evidence-grounding';
 import {
   describeUnsupportedClaims,
   findUnsupportedNumericClaims,
@@ -14,84 +17,164 @@ import { LlmTask } from '../../../service/llm/llm.types';
 import { KnowledgeLevel } from '../../account';
 import type { ResearchPaperView } from '../../research';
 import {
-  ARTICLE_SECTION_KEYS,
-  ArticleContent,
+  ArticleFormat,
   ArticleVariantModel,
+  EditorialArticleContent,
   GenerationStatus,
 } from '../model/article-variant.model';
 import { ArticleVariantRepositoryService } from '../repository/article-variant-repository.service';
 import { PublicationError } from './publication-error';
 
-/** New editions use the expanded editorial brief; existing issue snapshots remain frozen. */
-export const ARTICLE_PROMPT_VERSION = 'article-v3';
-export const ARTICLE_SCHEMA_VERSION = 2;
-export const MAX_NOT_REPORTED = 4;
+/**
+ * article-v2 (2026-11-27): evidence-grounding rules (reported / unknown / PaperMorning's
+ * interpretation; no conclusions from unreported data; qualified comparisons) and the
+ * `notReported` field. Bumping these changes every variant fingerprint, so variants written by
+ * article-v1 are never reused for new issues; already published issues keep their frozen text.
+ *
+ * article-v3 (2026-11-28): scope of absence. With abstract-only coverage, something missing from
+ * the abstract is written as "özette ele alınmıyor", never "bu çalışmada ele alınmıyor"; hypotheses
+ * are marked as such. New fingerprints: v2 variants are not reused for new issues (papers are not
+ * repeated across a reader's issues, so this costs no extra writing in practice).
+ */
+// v5 combines the approved evidence brief with the format-specific v4 schema.
+export const ARTICLE_PROMPT_VERSION = 'article-v5';
+export const ARTICLE_SCHEMA_VERSION = 3;
+
+/** Per-format editorial budget. Upper word bounds reject runaway text; nothing is padded. */
+export const FORMAT_RULES: Record<
+  ArticleFormat,
+  {
+    words: [number, number];
+    maxWords: number;
+    maxTokens: number;
+    notReported: number;
+    glossary: number;
+    keyFigures: number;
+  }
+> = {
+  FULL_PAGE: {
+    words: [300, 450],
+    maxWords: 600,
+    maxTokens: 4000,
+    notReported: 3,
+    glossary: 3,
+    keyFigures: 3,
+  },
+  HALF_PAGE: {
+    words: [150, 220],
+    maxWords: 300,
+    maxTokens: 2000,
+    notReported: 2,
+    glossary: 0,
+    keyFigures: 0,
+  },
+};
+/** Kept for callers of the v2/v3 API. */
+export const MAX_NOT_REPORTED = FORMAT_RULES.FULL_PAGE.notReported;
 
 const LEVEL_GUIDANCE: Record<KnowledgeLevel, string> = {
   [KnowledgeLevel.BEGINNER]:
-    'Okur bu alana yeni. Her teknik terimi ilk geçtiği yerde sade bir dille açıkla, gündelik bir benzetme kullanabilirsin, ön bilgi varsayma. Basitleştirirken önemli teknik farkları ve belirsizlikleri silme.',
+    'Okur bu alana yeni. Teknik terimi ancak gerekiyorsa kullan ve ilk geçtiği yerde sade bir dille açıkla; ön bilgi varsayma. Basitleştirirken önemli farkları ve belirsizlikleri silme.',
   [KnowledgeLevel.INTERMEDIATE]:
-    'Okur alanın temel kavramlarını biliyor. Yalnızca uzmanlık gerektiren terimleri açıkla; yöntemin ana fikrine ve önceki yaklaşımlarla farkına odaklan.',
+    'Okur alanın temel kavramlarını biliyor. Yalnızca uzmanlık gerektiren terimleri açıkla; yeniliğe ve önceki yaklaşımlarla farkına odaklan.',
   [KnowledgeLevel.ADVANCED]:
-    'Okur alanı iyi biliyor. Teknik terimleri olduğu gibi kullan; asıl yeniliğe, karşılaştırma tabanına, deney düzeneğine ve sınırlara kesinlikle odaklan.',
+    'Okur alanı iyi biliyor. Terimleri olduğu gibi kullanabilirsin; yeniliğe, karşılaştırma tabanına ve sınırlara odaklan, yine de rapor diline kaçma.',
 };
 
-export const ARTICLE_SYSTEM_PROMPT = `Sen PaperMorning adlı kişisel bilim dergisinin editörüsün ve Türkçe yazıyorsun.
+export const ARTICLE_SYSTEM_PROMPT = `Sen PaperMorning'in bilim ve teknoloji muhabirisin. PaperMorning, okurun araştırma alanlarında bu hafta ne olduğunu yaklaşık 15 dakikada anlamasını sağlayan kişisel bir haftalık bilim gazetesidir. Türkçe yazıyorsun.
 
 Kanıt kuralları (her şeyden önce gelir):
 - Tek bilgi kaynağın verilen özgün özet ve yapılandırılmış analizdir. Analiz yalnızca özete dayanıyorsa ve bir noktada özetin ötesine geçiyor ya da özetle çelişiyorsa özete uy.
-- Okur her cümlenin hangi türden olduğunu anlayabilmelidir:
-  1. Makalenin bildirdiği: kaynağa bağlanan ifadeler ("yazarlar ... bildiriyor", "çalışmaya göre ..."). Yazarların iddiasını "kanıtladı" diye değil "bildiriyor/gösterdiklerini belirtiyor" diye aktar.
-  2. Bilinmeyen: kaynakta yer almayan bilgi. Tahmin etme; "özette belirtilmiyor" ya da "bilinmiyor" diye açıkça yaz.
-  3. PaperMorning'in yorumu: kaynakta olmayan çıkarım. Yalnızca "whyItMatters" ve "limits" içinde, "olabilir", "PaperMorning'in yorumu" gibi açık bir işaretle yaz; asla bulgu gibi sunma.
-- Bildirilmeyen veriden sonuç çıkarma. Kaynak bir alt küme için sonuç veriyorsa geri kalan durumlar hakkında hiçbir şey söylemez. Örnek: Özet "on kombinasyonun dokuzunda konum RMSE'si %15–60 azaldı" diyorsa "onuncu kombinasyonda iyileşme olmadı", "biri başarısız oldu" ya da "yöntem bir durumda işe yaramadı" YAZMA. Doğrusu: "Kalan bir kombinasyonun sonucu özette belirtilmiyor."
-- Karşılaştırma tabanı, örneklem veya deney sayısı, veri kümesi ya da deney koşulları kaynakta tanımlanmamışsa karşılaştırmayı niteleyerek yaz ("özette belirtilen koşullarda", "neyle karşılaştırıldığı özette tanımlanmıyor") ve genelleme yapma.
-- Sayı aralıklarını olduğu gibi aktar (ör. %15–60). Aralığı en iyi değere indirgeme ("%60'a varan iyileşme" gibi seçici ifadeler kullanma).
+- Okur her cümlenin hangi türden olduğunu anlayabilmelidir: makalenin bildirdiği ("yazarlar ... bildiriyor"), bilinmeyen ("özette belirtilmiyor"), hipotez ("test edilmesi gereken bir olasılık") ve PaperMorning'in yorumu ("olabilir", yalnızca whyItMatters ve limitations içinde). Yazarların iddiasını "kanıtladı" diye değil "bildiriyor" diye aktar.
+- Kapsam: "Analizin kapsamı: YALNIZCA ÖZET" ise yalnızca özeti biliyorsun. Özette geçmeyen bir konu makalede olmadığı anlamına gelmez: "bu çalışmada ele alınmıyor", "yazarlar test etmiyor" YAZMA; "özette ele alınmıyor", "özette belirtilmiyor" yaz. Örnek: "Simülasyondan gerçek robota aktarım bu çalışmada ele alınmıyor." yanlış; "Simülasyondan gerçek robota aktarım özette ele alınmıyor." doğru.
+- Bildirilmeyen veriden sonuç çıkarma. Özet "on kombinasyonun dokuzunda konum hatası %15–60 azaldı" diyorsa "onuncu kombinasyonda iyileşme olmadı" ya da "yöntem bir durumda işe yaramadı" YAZMA; doğrusu "Kalan bir kombinasyonun sonucu özette belirtilmiyor."
+- Karşılaştırma tabanı, örneklem, veri kümesi veya koşullar tanımlanmamışsa karşılaştırmayı nitele ve genelleme yapma. Sayı aralıklarını olduğu gibi aktar (ör. %15–60); en iyi değere indirgeme.
 - Verilen metinlerde geçmeyen hiçbir sayıyı, deneyi, veri kümesini, karşılaştırmayı, alıntıyı veya kaynağı ekleme.
-- Kesinlik düzeyi kanıt düzeyini aşamaz; "çığır açtı", "devrim", "kesin olarak gösterdi" gibi ifadeler kullanma.
-- Çalışma ön baskı (preprint) ise hakem değerlendirmesinden geçmediğini belirt. Analiz yalnızca özete dayanıyorsa bunu "limits" bölümünde açıkça söyle; tam metni, şekilleri veya tabloları okuduğunu ima etme.
+- Ön baskı (preprint) ise hakem değerlendirmesinden geçmediğini belirt; hakemli yayınsa bunu da söyle. Yalnızca özet okunduysa tam metni, şekilleri veya tabloları okuduğunu ima etme.
 
-Yazım:
-- Beş bölümü sırasıyla yaz: problem (Araştırmacılar hangi sorunu çözmeye çalıştı?), before (Önceki yaklaşımların güçlü ve zayıf yanları; kaynak anlatmıyorsa bunu söyle), new (Bu çalışmanın özgün katkısı), evidence (Ne yaptılar, neyi neyle karşılaştırdılar, ne bildirdiler?), limits (Hangi koşullarda geçerli, neler bilinmiyor?).
-- notReported: okurun doğal olarak soracağı ama kaynakta yanıtı olmayan en fazla ${MAX_NOT_REPORTED} kısa madde (ör. karşılaştırma tabanının ayrıntısı, deney sayısı, kalan durumların sonucu). Her madde bilinmeyeni adlandırsın ("... özette belirtilmiyor"); yanıt veya tahmin içermesin. Böyle bir nokta yoksa boş dizi ver.
-- Problem bölümünde okurun araştırma sorusunu anlaması için gerekli kavramı açıkla. Yeni katkıyı anlatırken girdinin ne olduğunu, çalışmanın onu nasıl işlediğini ve sonucun nasıl kullanıldığını, kaynak bunları bildiriyorsa birbirine bağla.
-- Kanıt bölümünde önce deney düzenini, sonra sonuçları anlat. Varsa kullanılan veri, örneklem, değerlendirme ortamı, karşılaştırma tabanı ve ölçütleri eşleştir. Sayısal sonuç için neyin ölçüldüğünü, birimi ve geçerli deney koşullarını birlikte ver. Simülasyon ile gerçek dünya sonuçlarını ayrı anlat.
-- Sınırlar bölümünde test edilen koşullarla aktarım veya genelleme sorularını ayır. Kaynakta belirsizlik, başarısız koşul veya maliyet bildirildiyse ilgili bulgunun sınırını açıklamak için kullan.
-- Kaynak izin verdiğinde özellikle yöntem ve kanıtı ayrı paragraflara böl. Paragrafları boş satırla ayır. Derinlik için önce bildirilmiş ama henüz aktarılmamış ayrıntıları değerlendir. Sabit uzunluk hedefi yok; az bilgi veren kaynaklarda kısa kal. Aynı bulguyu başka sözlerle tekrarlama.
-- Başlık ilgi çekici ama bilimsel olarak savunulabilir olsun.`;
+Gazete dili:
+- Ciddi bir bilim ve teknoloji gazetesi gibi yaz: güçlü ama bilimsel olarak savunulabilir bir başlık, kısa ve açık paragraflar, doğal Türkçe, ölçülü sonuçlar, tutarlı terimler.
+- Akademik rapor dili, denklem, aşırı teknik terim, tanıtım dili ("çığır açan", "devrim"), sansasyon ve kanıtsız öngörü kullanma. Aynı bilgiyi alanlar arasında tekrar etme.
+- Tam sayfada, özet izin veriyorsa girdiyi, yöntemi ve çıktının kullanımını birbirine bağla. Bulgularda önce deney düzenini, sonra sonucu ver; varsa veri, örneklem, karşılaştırma tabanı, ölçüt, birim ve koşulları eşleştir. Simülasyon ve gerçek dünya bulgularını ayır. Yarım sayfada yalnızca ana bulguyu anlamak için gerekli ayrıntıları ver.
+- Alt başlık yazma: alanlar (lede, context, contribution, findings, whyItMatters, limitations) okurun art arda okuyacağı paragraflardır; düzeni sayfa tasarımı belirler. HTML, Markdown, sayfa numarası veya görsel yönerge yazma.
+- Kelime hedefi bir üst sınırdır, doldurulacak bir kota değildir: kaynak az şey söylüyorsa kısa yaz.
 
-const ARTICLE_SCHEMA = {
-  type: 'object',
-  properties: {
-    headline: { type: 'string' },
-    dek: { type: 'string' },
-    whyItMatters: { type: 'string' },
-    sections: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          key: { type: 'string', enum: [...ARTICLE_SECTION_KEYS] },
-          heading: { type: 'string' },
-          body: { type: 'string' },
-        },
-        required: ['key', 'heading', 'body'],
-        additionalProperties: false,
-      },
-    },
-    glossary: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { term: { type: 'string' }, explanation: { type: 'string' } },
-        required: ['term', 'explanation'],
-        additionalProperties: false,
-      },
-    },
-    notReported: { type: 'array', items: { type: 'string' } },
+Biçimler (istekte hangisi verildiyse):
+- FULL_PAGE (haftanın en önemli gelişmeleri, toplam 300–450 kelime): headline; lede (okuru içeri alan 2–3 cümlelik giriş); context (araştırmanın bağlamı: hangi sorun, neden zor); contribution (ana katkı); findings (bildirilen önemli bulgular); whyItMatters (neden önemli; yorum ise öyle işaretle); limitations (kanıtın sınırları). keyFigures: kaynakta açıkça geçen en fazla 3 dikkat çekici sayı (value: kaynaktaki sayı, label: kısa açıklama); uygun sayı yoksa boş dizi. glossary: yalnızca gerçekten gerekli en fazla 3 terim. notReported: okurun soracağı ama kaynakta yanıtı olmayan en fazla 3 kısa madde ("... özette belirtilmiyor").
+- HALF_PAGE (önemli ikincil gelişmeler, toplam 150–220 kelime): headline; lede (gelişmenin kısa açıklaması); findings (ana bulgu); whyItMatters; limitations (ilgili belirsizlik veya sınır). notReported en fazla 2 madde. Bağlam, katkı, sayı kutusu ve terimler yok.
+- teaser: kapak için tek cümle (en fazla 160 karakter); yazının en önemli bildirdiği gelişmeyi anlatır, sayı tekrarlamak zorunda değildir.`;
+
+const STRING = { type: 'string' };
+const GLOSSARY = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: { term: STRING, explanation: STRING },
+    required: ['term', 'explanation'],
+    additionalProperties: false,
   },
-  required: ['headline', 'dek', 'whyItMatters', 'sections', 'glossary', 'notReported'],
-  additionalProperties: false,
+};
+const ARTICLE_SCHEMAS: Record<ArticleFormat, Record<string, unknown>> = {
+  FULL_PAGE: {
+    type: 'object',
+    properties: {
+      headline: STRING,
+      lede: STRING,
+      context: STRING,
+      contribution: STRING,
+      findings: STRING,
+      whyItMatters: STRING,
+      limitations: STRING,
+      keyFigures: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { value: STRING, label: STRING },
+          required: ['value', 'label'],
+          additionalProperties: false,
+        },
+      },
+      glossary: GLOSSARY,
+      notReported: { type: 'array', items: STRING },
+      teaser: STRING,
+    },
+    required: [
+      'headline',
+      'lede',
+      'context',
+      'contribution',
+      'findings',
+      'whyItMatters',
+      'limitations',
+      'keyFigures',
+      'glossary',
+      'notReported',
+      'teaser',
+    ],
+    additionalProperties: false,
+  },
+  HALF_PAGE: {
+    type: 'object',
+    properties: {
+      headline: STRING,
+      lede: STRING,
+      findings: STRING,
+      whyItMatters: STRING,
+      limitations: STRING,
+      notReported: { type: 'array', items: STRING },
+      teaser: STRING,
+    },
+    required: [
+      'headline',
+      'lede',
+      'findings',
+      'whyItMatters',
+      'limitations',
+      'notReported',
+      'teaser',
+    ],
+    additionalProperties: false,
+  },
 };
 
 /**
@@ -115,25 +198,61 @@ export class ArticleWritingService {
     return Math.max(this.config.publication.leaseSeconds, callBoundSeconds + 60);
   }
 
-  fingerprintFor(view: ResearchPaperView, language: string, level: KnowledgeLevel): string {
+  /** The format is part of the reuse key: a FULL_PAGE and a HALF_PAGE article never collide. */
+  fingerprintFor(
+    view: ResearchPaperView,
+    language: string,
+    level: KnowledgeLevel,
+    format: ArticleFormat = 'FULL_PAGE',
+  ): string {
     return fingerprint({
       analysisId: view.analysisId,
       analysisFingerprint: view.analysisFingerprint,
       language,
       knowledgeLevel: level,
+      format,
       model: this.llm.modelFor(LlmTask.ARTICLE_WRITING),
       promptVersion: ARTICLE_PROMPT_VERSION,
       schemaVersion: ARTICLE_SCHEMA_VERSION,
     });
   }
 
+  /** A completed variant exists: writing this article costs nothing. */
+  async isCached(
+    view: ResearchPaperView,
+    language: string,
+    level: KnowledgeLevel,
+    format: ArticleFormat,
+  ): Promise<boolean> {
+    const existing = await this.variants.findByFingerprint(
+      this.fingerprintFor(view, language, level, format),
+    );
+    return existing?.status === GenerationStatus.COMPLETED;
+  }
+
+  /** The worst-case cost the budget would reserve for writing this article (USD). */
+  worstCaseCostUsd(view: ResearchPaperView, level: KnowledgeLevel, format: ArticleFormat): number {
+    return this.llm.worstCaseCostUsd(this.request(view, level, format));
+  }
+
+  private request(view: ResearchPaperView, level: KnowledgeLevel, format: ArticleFormat) {
+    return {
+      task: LlmTask.ARTICLE_WRITING,
+      system: ARTICLE_SYSTEM_PROMPT,
+      schema: ARTICLE_SCHEMAS[format],
+      maxTokens: FORMAT_RULES[format].maxTokens,
+      prompt: buildArticlePrompt(view, level, format),
+    };
+  }
+
   async getOrWrite(
     view: ResearchPaperView,
     language: string,
     level: KnowledgeLevel,
+    format: ArticleFormat = 'FULL_PAGE',
     options: { waitMs?: number; pollMs?: number } = {},
   ): Promise<ArticleVariantModel> {
-    const generationFingerprint = this.fingerprintFor(view, language, level);
+    const generationFingerprint = this.fingerprintFor(view, language, level, format);
     const existing = await this.variants.findByFingerprint(generationFingerprint);
     if (existing?.status === GenerationStatus.COMPLETED) return existing;
     if (!this.llm.isAvailable()) {
@@ -165,14 +284,8 @@ export class ArticleWritingService {
     }
 
     try {
-      const result = await this.llm.generateJson({
-        task: LlmTask.ARTICLE_WRITING,
-        system: ARTICLE_SYSTEM_PROMPT,
-        schema: ARTICLE_SCHEMA,
-        maxTokens: 8000,
-        prompt: buildArticlePrompt(view, level),
-      });
-      const content = validateArticle(result.data, groundingSourcesOf(view), language);
+      const result = await this.llm.generateJson(this.request(view, level, format));
+      const content = validateArticle(result.data, groundingSourcesOf(view), language, format);
       return await this.variants.complete(claim.variant.id, claim.claimToken, {
         content,
         model: result.model,
@@ -249,19 +362,25 @@ export class ArticleWritingService {
  * abstract when the analysis itself was written from the abstract only (the analysis is derived
  * text and must not license claims the abstract does not make).
  */
-export function groundingSourcesOf(view: ResearchPaperView): {
-  numbers: string;
-  statements: string;
-} {
+export function groundingSourcesOf(view: ResearchPaperView): GroundingSources {
   const primary = `${view.title}\n${view.abstract ?? ''}`;
   const numbers = `${primary}\n${JSON.stringify(view.analysis)}`;
-  return {
-    numbers,
-    statements: view.coverage === ContentCoverage.ABSTRACT_ONLY ? primary : numbers,
-  };
+  const abstractOnly = view.coverage === ContentCoverage.ABSTRACT_ONLY;
+  return { numbers, statements: abstractOnly ? primary : numbers, abstractOnly };
 }
 
-export function buildArticlePrompt(view: ResearchPaperView, level: KnowledgeLevel): string {
+export interface GroundingSources {
+  numbers: string;
+  statements: string;
+  /** Only the abstract was read: "not in the abstract" must never become "not in the study". */
+  abstractOnly?: boolean;
+}
+
+export function buildArticlePrompt(
+  view: ResearchPaperView,
+  level: KnowledgeLevel,
+  format: ArticleFormat = 'FULL_PAGE',
+): string {
   const status =
     view.publicationStatus === PublicationStatus.PREPRINT
       ? 'Ön baskı (preprint), hakem değerlendirmesinden geçmemiş'
@@ -269,7 +388,9 @@ export function buildArticlePrompt(view: ResearchPaperView, level: KnowledgeLeve
         ? 'Hakemli dergide yayımlanmış'
         : 'Yayın durumu bilinmiyor';
   const abstractOnly = view.coverage === ContentCoverage.ABSTRACT_ONLY;
+  const [min, max] = FORMAT_RULES[format].words;
   return [
+    `Biçim: ${format} (${format === 'FULL_PAGE' ? 'tam sayfa' : 'yarım sayfa'}, toplam en fazla ${max} kelime; hedef ${min}–${max}, doldurmak için yazma)`,
     `Okur düzeyi: ${level}. ${LEVEL_GUIDANCE[level]}`,
     '',
     `Makale başlığı: ${view.title}`,
@@ -284,52 +405,89 @@ export function buildArticlePrompt(view: ResearchPaperView, level: KnowledgeLeve
   ].join('\n');
 }
 
+const wordCount = (text: string | null): number =>
+  text ? text.split(/\s+/).filter(Boolean).length : 0;
+
+/** Body words the reader reads (headline, teaser and boxes excluded). */
+export function articleWordCount(content: EditorialArticleContent): number {
+  return [
+    content.lede,
+    content.context,
+    content.contribution,
+    content.findings,
+    content.whyItMatters,
+    content.limitations,
+  ].reduce((sum, part) => sum + wordCount(part), 0);
+}
+
+/**
+ * Validates a format-specific article response for its format. Fields the format does not have are dropped
+ * (never a paid retry for an extra field); missing required text, runaway length, ungrounded
+ * numbers, conclusions about unreported cases and study-scope absence claims are rejected
+ * (retryable VALIDATION_FAILED).
+ */
 export function validateArticle(
   data: unknown,
-  sources: { numbers: string; statements: string },
+  sources: GroundingSources,
   language = 'tr',
-): ArticleContent {
+  format: ArticleFormat = 'FULL_PAGE',
+): EditorialArticleContent {
   const fail = (message: string): never => {
     throw new PublicationError('VALIDATION_FAILED', `Article output invalid: ${message}`, true);
   };
   if (typeof data !== 'object' || data === null) fail('not an object');
   const d = data as Record<string, unknown>;
-  const text = (value: unknown, field: string, max = 3000): string =>
+  const rules = FORMAT_RULES[format];
+  const full = format === 'FULL_PAGE';
+  // Generous field caps (bounded by maxTokens anyway): the word limit below must see runaway text
+  // and reject it, not a silently truncated paragraph.
+  const text = (value: unknown, field: string, max = 8000): string =>
     typeof value === 'string' && value.trim()
       ? value.trim().slice(0, max)
       : fail(`${field} is empty`);
+  const list = (value: unknown, max: number, length = 300): string[] =>
+    (Array.isArray(value) ? value : [])
+      .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      .slice(0, max)
+      .map((item) => item.trim().slice(0, length));
 
-  const rawSections = Array.isArray(d.sections)
-    ? (d.sections as Record<string, unknown>[])
-    : fail('sections missing');
-  const sections = ARTICLE_SECTION_KEYS.map((key) => {
-    const matches = rawSections.filter((s) => s?.key === key);
-    if (matches.length !== 1) fail(`section "${key}" must appear exactly once`);
-    return {
-      key,
-      heading: text(matches[0].heading, `${key}.heading`, 200),
-      body: text(matches[0].body, `${key}.body`),
-    };
-  });
-  const content: ArticleContent = {
+  const content: EditorialArticleContent = {
+    format,
     headline: text(d.headline, 'headline', 200),
-    dek: text(d.dek, 'dek', 600),
-    whyItMatters: text(d.whyItMatters, 'whyItMatters', 800),
-    sections,
+    lede: text(d.lede, 'lede', 1200),
+    context: full ? text(d.context, 'context') : null,
+    contribution: full ? text(d.contribution, 'contribution') : null,
+    findings: text(d.findings, 'findings'),
+    whyItMatters: text(d.whyItMatters, 'whyItMatters', 1500),
+    limitations: text(d.limitations, 'limitations', 1500),
+    keyFigures: (Array.isArray(d.keyFigures) ? (d.keyFigures as Record<string, unknown>[]) : [])
+      .slice(0, rules.keyFigures)
+      .map((k, i) => ({
+        value: text(k?.value, `keyFigures[${i}].value`, 40),
+        label: text(k?.label, `keyFigures[${i}].label`, 120),
+      })),
+    notReported: list(d.notReported, rules.notReported),
     glossary: (Array.isArray(d.glossary) ? (d.glossary as Record<string, unknown>[]) : [])
-      .slice(0, 8)
+      .slice(0, rules.glossary)
       .map((g, i) => ({
         term: text(g?.term, `glossary[${i}].term`, 100),
         explanation: text(g?.explanation, `glossary[${i}].explanation`, 500),
       })),
-    notReported: (Array.isArray(d.notReported) ? d.notReported : [])
-      .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-      .slice(0, MAX_NOT_REPORTED)
-      .map((item) => item.trim().slice(0, 300)),
+    teaser: text(d.teaser, 'teaser', 400),
   };
+  if (content.teaser.length > 220) fail(`teaser is ${content.teaser.length} characters (max 220)`);
+  const bad = content.keyFigures.find((k) => !/\d/.test(k.value));
+  if (bad) fail(`keyFigures value "${bad.value}" is not a number`);
+  const words = articleWordCount(content);
+  if (words > rules.maxWords) {
+    fail(
+      `${format} body has ${words} words (target ${rules.words.join('–')}, max ${rules.maxWords})`,
+    );
+  }
+
   // Turkish output ("470.000", "470 bin", "42,8") is compared by value with the English source.
   const unsupported = findUnsupportedNumericClaims(
-    textFields(content),
+    textFields(content, new Set(['format'])),
     sources.numbers,
     language === 'tr' ? 'tr' : 'en',
   );
@@ -341,16 +499,29 @@ export function validateArticle(
       `conclusion drawn from data the source does not report (${absence[0].partition} reported): "${absence[0].sentence.slice(0, 200)}"`,
     );
   }
+  if (sources.abstractOnly) {
+    const [overreach] = findStudyScopeAbsenceClaims(articleTexts(content));
+    if (overreach) {
+      fail(
+        `absence in the abstract stated as absence in the study (write "özette ..."): "${overreach.slice(0, 200)}"`,
+      );
+    }
+  }
   return content;
 }
 
-function articleTexts(content: ArticleContent): string[] {
+function articleTexts(content: EditorialArticleContent): string[] {
   return [
     content.headline,
-    content.dek,
+    content.lede,
+    content.context ?? '',
+    content.contribution ?? '',
+    content.findings,
     content.whyItMatters,
-    ...content.sections.map((s) => s.body),
+    content.limitations,
+    content.teaser,
+    ...content.keyFigures.map((k) => `${k.value} ${k.label}`),
     ...content.glossary.map((g) => g.explanation),
-    ...(content.notReported ?? []),
-  ];
+    ...content.notReported,
+  ].filter(Boolean);
 }

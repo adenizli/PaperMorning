@@ -4,6 +4,7 @@ import { findTopic } from '../../src/common/topic/topic-catalog';
 import { KnowledgeLevel, TopicPriority } from '../../src/domain/account';
 import { AccountService } from '../../src/domain/account/service/account.service';
 import { PreferenceService } from '../../src/domain/account/service/preference.service';
+import type { ArticleFormat } from '../../src/domain/publication/model/article-variant.model';
 import { PaperAnalysisService } from '../../src/domain/research/service/paper-analysis.service';
 import { PaperScreeningService } from '../../src/domain/research/service/paper-screening.service';
 import { ResearchDiscoveryService } from '../../src/domain/research/service/research-discovery.service';
@@ -16,36 +17,35 @@ export function taskOf(params: Anthropic.MessageCreateParamsNonStreaming): TaskN
   const system = typeof params.system === 'string' ? params.system : JSON.stringify(params.system);
   if (system.startsWith('You are a careful scientific analyst')) return 'ANALYSIS';
   if (system.includes('Ufuk Raporu')) return 'OUTLOOK';
-  if (system.startsWith('Sen PaperMorning adlı')) return 'ARTICLE';
+  if (system.includes('bilim ve teknoloji muhabirisin')) return 'ARTICLE';
   return 'SCREENING';
 }
 
+/** Which article-v4 format the request asks for ("Biçim: HALF_PAGE ..."). */
+export function formatOfPrompt(params: Anthropic.MessageCreateParamsNonStreaming): ArticleFormat {
+  return /Biçim: HALF_PAGE/.test(JSON.stringify(params.messages)) ? 'HALF_PAGE' : 'FULL_PAGE';
+}
+
+/** A valid article-v4 response for the given format (no numbers: nothing to ground). */
 export function cannedArticle(
   headline = 'Robotlar daha az hesapla öğreniyor',
+  format: ArticleFormat = 'FULL_PAGE',
 ): Record<string, unknown> {
-  return {
+  const half = {
     headline,
-    dek: 'Yeni yöntem eğitim maliyetini düşürüyor; sonuç şimdilik ön baskı düzeyinde.',
+    lede: 'Yeni bir eğitim yöntemi, robotların aynı işi daha az hesaplamayla öğrenebileceğini gösteriyor.',
+    findings: 'Yazarlar, özetteki karşılaştırmada verimlilikte bir iyileşme bildiriyor.',
     whyItMatters: 'Daha ucuz eğitim, robot öğrenimini daha fazla laboratuvara açabilir.',
-    sections: [
-      { key: 'problem', heading: 'Sorun', body: 'Robot eğitimi pahalı.' },
-      {
-        key: 'before',
-        heading: 'Önceki durum',
-        body: 'Özet önceki yaklaşımı ayrıntılı anlatmıyor.',
-      },
-      { key: 'new', heading: 'Yenilik', body: 'Yeni bir eğitim prosedürü.' },
-      {
-        key: 'evidence',
-        heading: 'Kanıt',
-        body: 'Özetteki karşılaştırma bir iyileşme bildiriyor.',
-      },
-      {
-        key: 'limits',
-        heading: 'Sınırlar',
-        body: 'Analiz yalnızca özete dayanıyor; çalışma hakemsiz bir ön baskı.',
-      },
-    ],
+    limitations: 'Analiz yalnızca özete dayanıyor; çalışma hakemsiz bir ön baskı.',
+    notReported: [],
+    teaser: 'Robotlar aynı işi daha az hesaplamayla öğrenebilir.',
+  };
+  if (format === 'HALF_PAGE') return half;
+  return {
+    ...half,
+    context: 'Robot eğitimi pahalı: her yeni görev büyük hesaplama bütçeleri gerektiriyor.',
+    contribution: 'Çalışma yeni bir eğitim prosedürü öneriyor.',
+    keyFigures: [],
     glossary: [{ term: 'pekiştirmeli öğrenme', explanation: 'Deneme-yanılma ile öğrenme.' }],
   };
 }
@@ -57,12 +57,34 @@ export function cannedOutlook(
   const keys = paperKeys.length > 0 ? paperKeys : ['P1'];
   return {
     synthesis: { statement: 'Çalışmalar daha verimli öğrenmeye işaret ediyor.', paperKeys: keys },
+    emergingDirections: [
+      {
+        statement: 'Hesaplama açısından verimli eğitim yöntemleri öne çıkıyor.',
+        kind: 'OBSERVATION',
+        evidenceStrength: 'MODERATE',
+        paperKeys: keys,
+      },
+    ],
+    weekOverview: {
+      statement: 'Bu hafta robot öğreniminde verimlilik öne çıktı.',
+      paperKeys: keys.slice(0, 2),
+    },
     evidence: [
       { statement: 'Yazarlar daha düşük hesaplama maliyeti bildiriyor.', paperKeys: [keys[0]] },
     ],
     inferences: [
       { statement: 'Bu eğilim farklı görevlerde de geçerli olabilir.', paperKeys: keys },
     ],
+    contrasts:
+      keys.length >= 2
+        ? [
+            {
+              statement:
+                'İlişki: Çalışmalar aynı verimlilik sorununu farklı yöntemlerle ele alıyor.',
+              paperKeys: keys.slice(0, 2),
+            },
+          ]
+        : [],
     academicOpportunities: [
       {
         question: 'Kazanç farklı ortamlarda korunuyor mu?',
@@ -113,7 +135,7 @@ export function routingHandler(
       case 'ANALYSIS':
         return { data: cannedAnalysis() };
       case 'ARTICLE':
-        return { data: cannedArticle() };
+        return { data: cannedArticle(undefined, formatOfPrompt(params)) };
       case 'OUTLOOK':
         return {
           data: cannedOutlook([
@@ -132,7 +154,12 @@ let counter = 0;
 export async function seedAnalyzedPaper(
   app: INestApplication,
   topicKey: string,
-  overrides: { title?: string; publishedAt?: string; abstractSuffix?: string } = {},
+  overrides: {
+    title?: string;
+    publishedAt?: string;
+    abstractSuffix?: string;
+    authors?: string[];
+  } = {},
 ): Promise<{ versionId: string; analysisId: string; paperId: string }> {
   counter++;
   const topic = findTopic(topicKey)!;
@@ -142,6 +169,7 @@ export async function seedAnalyzedPaper(
       sourceRecordId: `${id}v1`,
       arxivId: id,
       title: overrides.title ?? `${topic.keywords[0]} study ${counter}`,
+      ...(overrides.authors ? { authors: overrides.authors } : {}),
       categories: topic.arxivCategories,
       publishedAt: overrides.publishedAt ?? '2026-11-20',
       landingUrl: `https://arxiv.org/abs/${id}v1`,

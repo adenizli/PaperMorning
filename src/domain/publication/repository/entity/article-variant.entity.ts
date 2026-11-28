@@ -10,7 +10,7 @@ import { ContentCoverage, PublicationStatus } from '../../../../common/enum/rese
 import { numericTransformer } from '../../../../common/persistence/numeric.transformer';
 import type { KnowledgeLevel } from '../../../account';
 import type { SourceReferenceModel } from '../../../research';
-import { ArticleContent, GenerationStatus } from '../../model/article-variant.model';
+import { GenerationStatus, VariantContent } from '../../model/article-variant.model';
 
 /** Shared narration cache. No user column: variants are reused across readers. */
 @Entity('article_variant')
@@ -40,7 +40,7 @@ export class ArticleVariantEntity {
   status!: GenerationStatus;
 
   @Column({ type: 'jsonb', nullable: true })
-  content!: ArticleContent | null;
+  content!: VariantContent | null;
 
   @Column({ type: 'jsonb', default: () => "'[]'" })
   sourceReferences!: SourceReferenceModel[];

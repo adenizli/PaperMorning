@@ -1,9 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ContentCoverage } from '../../../common/enum/research.enum';
+import { ContentCoverage, PublicationStatus } from '../../../common/enum/research.enum';
 import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import { AppConfig } from '../../../config/app.config';
 import { fingerprint } from '../../../common/text/fingerprint';
-import { findAbsenceInferences } from '../../../common/text/evidence-grounding';
+import {
+  findAbsenceInferences,
+  findStudyScopeAbsenceClaims,
+} from '../../../common/text/evidence-grounding';
 import {
   describeUnsupportedClaims,
   findUnsupportedNumericClaims,
@@ -15,6 +18,9 @@ import type { KnowledgeLevel } from '../../account';
 import type { ResearchPaperView } from '../../research';
 import type {
   AcademicOpportunity,
+  DirectionKind,
+  EmergingDirection,
+  EvidenceStrength,
   IndustryOpportunity,
   OutlookClaim,
   OutlookMaturity,
@@ -34,9 +40,20 @@ import { PublicationError } from './publication-error';
  * outlook-v2 (2026-11-27): separate single-study / cross-study instructions, evidence-grounding
  * rules, `contrasts`, and per-mode item limits. Part of the fingerprint, so v1 reports are never
  * reused for new issues; reports frozen into published issues are untouched.
+ *
+ * outlook-v3 (2026-11-28): scope of absence for abstract-only sources ("özette ele alınmıyor"),
+ * and explicit cross-study duties: relationships, agreements and disagreements as labelled
+ * contrasts, research gaps, no fabricated consensus. Schema unchanged.
+ *
+ * outlook-v4 (newspaper editions): organized as the big picture, emerging directions (each an
+ * observation, hypothesis or prediction with an evidence strength), academic and industrial
+ * opportunities, and uncertainties / counterarguments; plus the week's overview for the front
+ * page. Schema 3 adds `emergingDirections` and `weekOverview`; same single Claude call.
  */
-export const OUTLOOK_PROMPT_VERSION = 'outlook-v2';
-export const OUTLOOK_SCHEMA_VERSION = 2;
+export const OUTLOOK_PROMPT_VERSION = 'outlook-v4';
+export const OUTLOOK_SCHEMA_VERSION = 3;
+const DIRECTION_KINDS: DirectionKind[] = ['OBSERVATION', 'HYPOTHESIS', 'PREDICTION'];
+const STRENGTHS: EvidenceStrength[] = ['STRONG', 'MODERATE', 'LIMITED'];
 export const OUTLOOK_TITLE = 'Ufuk Raporu — Araştırma ve Uygulama Fırsatları';
 const MATURITIES: OutlookMaturity[] = ['RESEARCH', 'EARLY_PROTOTYPE', 'FIELD_TESTED'];
 export const SINGLE_PAPER_NOTE =
@@ -54,6 +71,7 @@ export const OUTLOOK_LIMITS: Record<
     uncertainties: number;
     falsifiers: number;
     listItems: number;
+    directions: number;
   }
 > = {
   SINGLE_STUDY: {
@@ -65,6 +83,7 @@ export const OUTLOOK_LIMITS: Record<
     uncertainties: 3,
     falsifiers: 2,
     listItems: 3,
+    directions: 2,
   },
   CROSS_STUDY: {
     evidence: 6,
@@ -75,6 +94,7 @@ export const OUTLOOK_LIMITS: Record<
     uncertainties: 4,
     falsifiers: 3,
     listItems: 4,
+    directions: 4,
   },
 };
 
@@ -106,6 +126,21 @@ const OUTLOOK_SCHEMA = {
     evidence: { type: 'array', items: CLAIM },
     inferences: { type: 'array', items: CLAIM },
     contrasts: { type: 'array', items: CLAIM },
+    emergingDirections: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          statement: { type: 'string' },
+          kind: { type: 'string', enum: DIRECTION_KINDS },
+          evidenceStrength: { type: 'string', enum: STRENGTHS },
+          paperKeys: STRINGS,
+        },
+        required: ['statement', 'kind', 'evidenceStrength', 'paperKeys'],
+        additionalProperties: false,
+      },
+    },
+    weekOverview: CLAIM,
     academicOpportunities: {
       type: 'array',
       items: {
@@ -168,6 +203,8 @@ const OUTLOOK_SCHEMA = {
     'evidence',
     'inferences',
     'contrasts',
+    'emergingDirections',
+    'weekOverview',
     'academicOpportunities',
     'industryOpportunities',
     'development',
@@ -181,30 +218,38 @@ const OUTLOOK_SCHEMA = {
 const single = OUTLOOK_LIMITS.SINGLE_STUDY;
 const cross = OUTLOOK_LIMITS.CROSS_STUDY;
 
-export const OUTLOOK_SYSTEM_PROMPT = `Sen PaperMorning dergisinin kapanış bölümü "Ufuk Raporu"nu Türkçe yazıyorsun. Bu bölüm makaleleri yeniden özetlemez; onları eleştirel olarak yorumlar ve denenebilir fırsatlar önerir.
+export const OUTLOOK_SYSTEM_PROMPT = `Sen PaperMorning'in kapanış bölümü "Ufuk Raporu"nu Türkçe yazıyorsun. PaperMorning kişisel bir haftalık bilim gazetesidir; Ufuk Raporu onun en önemli bölümüdür. Makaleleri tek tek yeniden özetlemez: seçilen araştırmaları birlikte yorumlar, yönleri ve fırsatları ölçülü bir dille tartışır.
 
 Kanıt kuralları:
-- Yalnızca verilen özetleri ve yapılandırılmış analizleri kullan. Her iddia ve öneri paperKeys alanında verilen anahtarlardan (P1, P2, ...) en az birine dayanmalı. Başka kaynak uydurma.
-- "evidence" yalnızca kaynakların gerçekten bildirdiği bulgulardır; "yazarlar ... bildiriyor" diye aktar. "inferences" PaperMorning'in yorumudur ve kanıtlanmış sonuç gibi yazılmaz. Öneriler (akademik/sektörel fırsatlar, nextStep) ayrıca önerdir.
-- Bildirilmeyen veriden sonuç çıkarma: kaynak "on kombinasyonun dokuzunda iyileşme" diyorsa onuncu hakkında hiçbir şey bilinmez; "onuncuda iyileşme yok" yazma, "kalan bir kombinasyonun sonucu belirtilmiyor" de.
-- Karşılaştırma tabanı, örneklem, veri kümesi veya deney koşulları belirtilmemişse karşılaştırmaları nitele ve genelleme yapma. Ön baskı ve yalnızca özete dayanan analizlerde kesinlik düzeyini düşür ve bunu belirsizlikler arasında an.
-- Analizlerde ve özetlerde geçmeyen hiçbir sayıyı yazma.
-- Akademik fırsat: açık kalan soru, test edilebilir hipotez, düşük maliyetli ilk deney ve ölçülecek metrikler. "Yayınlanabilir/özgün" iddiasında bulunma.
-- Sektörel fırsat: hangi ihtiyacı karşıladığı, küçük bir pilot, ölçülecek metrikler, engeller (maliyet, ölçek, regülasyon, veri, güvenlik) ve olgunluk (RESEARCH / EARLY_PROTOTYPE / FIELD_TESTED). "Kesin büyüyecek", "kesin kazandırır" gibi ifadeler yasak.
+- Yalnızca verilen özetleri ve yapılandırılmış analizleri kullan. Her esaslı araştırma iddiası ve her öneri paperKeys alanında verilen anahtarlardan (P1, P2, ...) en az birine dayanmalı. Başka kaynak uydurma.
+- Gözlem, hipotez ve öngörüyü ayır. "evidence" yalnızca kaynakların gerçekten bildirdiği bulgulardır ("yazarlar ... bildiriyor"). "inferences" PaperMorning'in yorumudur ve kanıtlanmış sonuç gibi yazılmaz. Öneriler (akademik/sektörel fırsatlar, nextStep) ayrıca önerdir.
+- Bildirilmeyen veriden sonuç çıkarma: kaynak "on kombinasyonun dokuzunda iyileşme" diyorsa onuncu hakkında hiçbir şey bilinmez; "kalan bir kombinasyonun sonucu belirtilmiyor" de.
+- Karşılaştırma tabanı, örneklem, veri kümesi veya deney koşulları belirtilmemişse karşılaştırmaları nitele ve genelleme yapma. Ön baskı ve yalnızca özete dayanan analizlerde kesinlik düzeyini düşür ve bunu belirsizlikler arasında an. Hakemli yayın ile ön baskıyı ayırt et.
+- Analizlerde ve özetlerde geçmeyen hiçbir sayıyı yazma; yalnızca yer doldurmak için istatistik tekrarlama.
+- Kapsam: coverage "ABSTRACT_ONLY" olan bir çalışmanın yalnızca özetini biliyorsun. Özette geçmeyen bir konu makalede olmadığı anlamına gelmez: "bu çalışmada ele alınmıyor", "yazarlar test etmiyor" YAZMA; "özette ele alınmıyor", "özette belirtilmiyor" yaz.
+- Birbirinden bağımsız çalışmalar arasında ilişki uydurma. Bu sayıdaki birkaç çalışma bir alanın genel uzlaşısını veya eğilimini kanıtlamaz: "alan ... konusunda uzlaştı", "literatür gösteriyor" yazma; kapsamı belirt ("bu sayıdaki iki çalışma ...").
 - Kanıt yetersizse fırsat uydurma: ilgili dizi boş kalsın ve insufficientEvidence alanında nedenini açıkla. Aksi halde bu alanlar null olsun.
-- development: kanıtın gösterdiği yön, belirsizlikler ve bu yorumu çürütebilecek koşullar. nextStep: okurun bu hafta yapabileceği somut ve ölçülebilir ilk adım. teaser: e-posta için bölümün en güçlü önerisini anlatan 1–2 cümle.
-- Aynı bulguyu bölümler arasında tekrar etme; makalede zaten anlatılan ayrıntıyı yeniden anlatma, yalnızca yorum için gereken kısmına atıf yap. Kısa ve yoğun yaz.
+
+Bölümler (gazete dili: açık, ölçülü, akademik rapor dili ve tanıtım dili yok; HTML veya sayfa yönergesi yok):
+1. Büyük resim — synthesis: seçilen gelişmeler birlikte ne söylüyor? 1–3 cümle.
+2. Yükselen yönler — emergingDirections: umut verici araştırma yönleri. Her madde için kind: OBSERVATION (kaynakların bildirdiği bir gelişme), HYPOTHESIS (test edilmesi gereken bir yorum) ya da PREDICTION (ileriye dönük bir beklenti; ihtiyatlı yaz). evidenceStrength: STRONG yalnızca birden çok bağımsız kaynağın, en az biri hakemli olmak üzere, doğrudan desteklediği durumlar içindir; ön baskıya ve yalnızca özete dayanan destek en fazla MODERATE; tek ve dolaylı destek LIMITED.
+3. evidence ve inferences: yönlerin ve büyük resmin dayandığı kısa bulgular ve yorumlar; makalelerde zaten anlatılan ayrıntıyı tekrar etme.
+4. Akademik fırsatlar: açık kalan soru, test edilebilir hipotez, düşük maliyetli ilk deney ve ölçülecek metrikler. "Yayınlanabilir/özgün" iddiasında bulunma.
+5. Sektörel fırsatlar: gerçekçi uygulama, karşıladığı ihtiyaç, küçük bir pilot, metrikler, engeller (maliyet, ölçek, regülasyon, veri, güvenlik) ve olgunluk (RESEARCH / EARLY_PROTOTYPE / FIELD_TESTED). "Kesin büyüyecek", "kesin kazandırır" gibi ifadeler yasak.
+6. Belirsizlikler ve karşı argümanlar — development: direction (kanıtın gösterdiği yön, ölçülü), uncertainties (mevcut kanıtın neyi göstermediği), falsifiers (bu yorumu çürütebilecek koşullar ve karşı argümanlar).
+7. weekOverview: kapak için haftanın 2–4 cümlelik genel görünümü. Yalnızca bu sayıdaki gelişmelerden söz eder ve andığı çalışmaların paperKeys'ini verir; makaleleri kopyalamaz.
+8. nextStep: okurun bu hafta yapabileceği somut ve ölçülebilir ilk adım. teaser: kapak ve e-posta için bölümün en güçlü fikrini anlatan 1–2 cümle.
 
 MOD: TEK_ÇALIŞMA (sayıda yalnızca bir çalışma varsa):
-- Bu, tek bir çalışmanın eleştirel değerlendirmesidir. "Eğilim", "uzlaşı", "çalışmalar gösteriyor", "alan bu yöne gidiyor" gibi birden fazla kaynak gerektiren ifadeler kullanma.
-- synthesis: çalışmanın neyi gösterdiği ve neyi göstermediği hakkında 1–2 cümlelik eleştirel değerlendirme.
-- En fazla ${single.evidence} evidence, ${single.inferences} inferences, ${single.academic} akademik ve ${single.industry} sektörel fırsat, ${single.uncertainties} belirsizlik, ${single.falsifiers} çürütme koşulu; her listede en fazla ${single.listItems} madde. Çok sayıda spekülatif fikir yerine az sayıda, kanıta dayanan, test edilebilir fırsat seç. contrasts boş dizi olsun.
+- Bu, tek bir çalışmanın eleştirel değerlendirmesidir. "Eğilim", "uzlaşı", "çalışmalar gösteriyor", "alan bu yöne gidiyor" gibi birden fazla kaynak gerektiren ifadeler kullanma; evidenceStrength STRONG olamaz.
+- En fazla ${single.evidence} evidence, ${single.inferences} inferences, ${single.directions} yön, ${single.academic} akademik ve ${single.industry} sektörel fırsat, ${single.uncertainties} belirsizlik, ${single.falsifiers} çürütme koşulu; her listede en fazla ${single.listItems} madde. contrasts boş dizi olsun.
 
 MOD: ÇOKLU_ÇALIŞMA (iki veya daha fazla çalışma):
-- synthesis çalışmaları birlikte okur ve en az iki paperKey'e dayanır.
-- contrasts: çalışmaların uyuştuğu ve ayrıştığı noktalar; her madde en az iki paperKey'e dayanır. Ortak bir sonuç yoksa bunu söyle; zorla eğilim kurma.
+- synthesis çalışmalar arasındaki ilişkiyi söyler (aynı sorunu farklı yöntemlerle mi ele alıyorlar, biri diğerinin eksiğini mi tamamlıyor, farklı koşullarda mı denenmişler) ve en az iki paperKey'e dayanır; weekOverview da en az iki çalışmayı anar.
+- contrasts: her madde "İlişki:", "Uyuşma:" ya da "Ayrışma:" ile başlar ve en az iki paperKey'e dayanır. "Uyuşma" yalnızca çalışmalar gerçekten aynı şeyi bildiriyorsa yazılır. Ortak bir sonuç yoksa yalnızca ilişki ve ayrışmaları yaz ve insufficientEvidence.synthesis içinde ortak sonuç kurulamadığını açıkla.
+- Araştırma boşlukları: hiçbir özette yanıtlanmayan önemli soruları development.uncertainties içinde "Boşluk:" ile başlayarak yaz ("... hiçbir özette ele alınmıyor").
 - Fırsatlarda mümkün olduğunca birden fazla kaynağın desteklediği fikirleri öne çıkar.
-- En fazla ${cross.evidence} evidence, ${cross.inferences} inferences, ${cross.contrasts} contrasts, ${cross.academic} akademik ve ${cross.industry} sektörel fırsat; her listede en fazla ${cross.listItems} madde.`;
+- En fazla ${cross.evidence} evidence, ${cross.inferences} inferences, ${cross.directions} yön, ${cross.contrasts} contrasts, ${cross.academic} akademik ve ${cross.industry} sektörel fırsat; her listede en fazla ${cross.listItems} madde.`;
 
 /**
  * Builds the closing Ufuk Raporu from already-analyzed research (no re-reading of papers).
@@ -244,6 +289,22 @@ export class OutlookService {
     return Math.max(this.config.publication.leaseSeconds, callBoundSeconds + 60);
   }
 
+  /**
+   * What writing the report for these papers would reserve against the daily budget (USD);
+   * 0 when an identical report already exists.
+   */
+  async plannedCostUsd(
+    papers: OutlookPaper[],
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<number> {
+    if (papers.length === 0) return 0;
+    const fp = this.fingerprintFor(papers, language, level);
+    const stored = await this.generations.findByFingerprint(fp);
+    if (stored?.status === GenerationStatus.COMPLETED) return 0;
+    return this.llm.worstCaseCostUsd(outlookRequest(papers, level));
+  }
+
   async getOrCreate(
     papers: OutlookPaper[],
     language: string,
@@ -277,13 +338,7 @@ export class OutlookService {
 
     let report: OutlookReportModel;
     try {
-      const result = await this.llm.generateJson({
-        task: LlmTask.OUTLOOK,
-        system: OUTLOOK_SYSTEM_PROMPT,
-        schema: OUTLOOK_SCHEMA,
-        maxTokens: 10_000,
-        prompt: buildOutlookPrompt(papers, level),
-      });
+      const result = await this.llm.generateJson(outlookRequest(papers, level));
       report = validateOutlook(result.data, papers, { fingerprint: fp, model: result.model });
     } catch (error) {
       const failure = PublicationError.from(error);
@@ -343,6 +398,16 @@ export class OutlookService {
 }
 
 /** Never hand out a report stored under a different fingerprint. */
+function outlookRequest(papers: OutlookPaper[], level: KnowledgeLevel) {
+  return {
+    task: LlmTask.OUTLOOK,
+    system: OUTLOOK_SYSTEM_PROMPT,
+    schema: OUTLOOK_SCHEMA,
+    maxTokens: 10_000,
+    prompt: buildOutlookPrompt(papers, level),
+  };
+}
+
 function reportOf(record: OutlookGenerationRecord, fp: string): OutlookReportModel {
   if (!record.report || record.report.fingerprint !== fp || record.fingerprint !== fp) {
     throw new PublicationError('OUTLOOK_MISMATCH', 'Stored Ufuk Raporu does not match', false);
@@ -488,11 +553,48 @@ export function validateOutlook(
       .filter((c) => c.paperKeys.length >= 2),
     seen,
   );
+  // Emerging directions: an evidence strength above what the cited sources can carry is lowered
+  // deterministically (never a paid retry): STRONG needs two or more cited papers, one of them
+  // peer-reviewed.
+  const byKey = new Map(papers.map((p) => [p.paperKey, p.view]));
+  const emergingDirections: EmergingDirection[] = items(
+    d.emergingDirections,
+    limits.directions,
+  ).map((o, i) => {
+    const kind = DIRECTION_KINDS.includes(o.kind as DirectionKind)
+      ? (o.kind as DirectionKind)
+      : fail(`emergingDirections[${i}].kind invalid`);
+    const strength = STRENGTHS.includes(o.evidenceStrength as EvidenceStrength)
+      ? (o.evidenceStrength as EvidenceStrength)
+      : fail(`emergingDirections[${i}].evidenceStrength invalid`);
+    const paperKeys = keys(o.paperKeys, `emergingDirections[${i}]`);
+    const peerReviewed = paperKeys.some(
+      (k) => byKey.get(k)?.publicationStatus === PublicationStatus.PEER_REVIEWED,
+    );
+    return {
+      statement: text(o.statement, `emergingDirections[${i}].statement`),
+      kind,
+      evidenceStrength:
+        strength === 'STRONG' && !(paperKeys.length >= 2 && peerReviewed) ? 'MODERATE' : strength,
+      paperKeys,
+    };
+  });
+  const weekOverview = claim(obj(d.weekOverview), 'weekOverview');
+  if (mode === 'CROSS_STUDY' && weekOverview.paperKeys.length < 2) {
+    fail("the week's overview must mention at least two of the papers");
+  }
+  if (mode === 'CROSS_STUDY' && contrasts.length === 0 && !insufficientEvidence.synthesis) {
+    fail(
+      'a cross-study report needs a relationship, agreement or disagreement citing two papers, or a stated reason in insufficientEvidence.synthesis',
+    );
+  }
   const report: OutlookReportModel = {
     fingerprint: meta.fingerprint,
     title: OUTLOOK_TITLE,
     mode,
     synthesis,
+    emergingDirections,
+    weekOverview,
     evidence,
     inferences,
     contrasts,
@@ -544,12 +646,22 @@ export function validateOutlook(
       `conclusion drawn from data the sources do not report (${absence[0].partition} reported): "${absence[0].sentence.slice(0, 200)}"`,
     );
   }
+  if (papers.some((p) => p.view.coverage === ContentCoverage.ABSTRACT_ONLY)) {
+    const [overreach] = findStudyScopeAbsenceClaims(outlookTexts(report));
+    if (overreach) {
+      fail(
+        `absence in an abstract stated as absence in the study (write "özette ..."): "${overreach.slice(0, 200)}"`,
+      );
+    }
+  }
   return report;
 }
 
 function outlookTexts(report: OutlookReportModel): string[] {
   return [
     report.synthesis.statement,
+    ...(report.emergingDirections ?? []).map((c) => c.statement),
+    report.weekOverview?.statement ?? '',
     ...report.evidence.map((c) => c.statement),
     ...report.inferences.map((c) => c.statement),
     ...(report.contrasts ?? []).map((c) => c.statement),

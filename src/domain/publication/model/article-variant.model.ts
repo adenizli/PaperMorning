@@ -31,6 +31,54 @@ export interface ArticleContent {
 }
 
 /**
+ * Newspaper formats (article-v4). FULL_PAGE: the week's most important developments (target
+ * 300-450 words). HALF_PAGE: important secondary developments (target 150-220 words); two will
+ * share a physical page. Never padded to reach a target.
+ */
+export type ArticleFormat = 'FULL_PAGE' | 'HALF_PAGE';
+export const ARTICLE_FORMATS: readonly ArticleFormat[] = ['FULL_PAGE', 'HALF_PAGE'];
+
+/** A number the source reports, shown as a highlight ("470.000" / "değerlendirilen deneme"). */
+export interface KeyFigure {
+  value: string;
+  label: string;
+}
+
+/**
+ * Editorial article content (article-v4, schema 3): typed journalism, no headings, HTML, CSS or
+ * page positions. The renderer decides presentation; the source reference comes from metadata,
+ * never from the model.
+ */
+export interface EditorialArticleContent {
+  format: ArticleFormat;
+  headline: string;
+  /** Opening paragraph (FULL) or the concise explanation of the development (HALF). */
+  lede: string;
+  /** FULL only: research context. */
+  context: string | null;
+  /** FULL only: the main contribution. */
+  contribution: string | null;
+  /** Important reported findings (FULL) or the main reported finding (HALF). */
+  findings: string;
+  whyItMatters: string;
+  /** Evidence limitations / the relevant uncertainty. */
+  limitations: string;
+  /** FULL only, at most 3, numerically grounded in the source. */
+  keyFigures: KeyFigure[];
+  notReported: string[];
+  glossary: { term: string; explanation: string }[];
+  /** One sentence for the front page. */
+  teaser: string;
+}
+
+/** Variants written before article-v4 carry the sectioned ArticleContent. */
+export type VariantContent = ArticleContent | EditorialArticleContent;
+
+export function isEditorialContent(content: VariantContent): content is EditorialArticleContent {
+  return 'format' in content && 'lede' in content;
+}
+
+/**
  * A reader-level narration of one shared analysis, reusable by every reader with the same
  * language and knowledge level. Not owned by a user. Source facts come from the analysis.
  */
@@ -42,7 +90,7 @@ export interface ArticleVariantModel {
   knowledgeLevel: KnowledgeLevel;
   generationFingerprint: string;
   status: GenerationStatus;
-  content: ArticleContent | null;
+  content: VariantContent | null;
   sourceReferences: SourceReferenceModel[];
   coverage: ContentCoverage;
   publicationStatus: PublicationStatus;

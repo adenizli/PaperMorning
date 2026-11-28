@@ -35,11 +35,27 @@ export interface IndustryOpportunity {
  */
 export type OutlookMode = 'SINGLE_STUDY' | 'CROSS_STUDY';
 
+/** outlook-v4: what kind of statement an emerging direction is, and how well it is supported. */
+export type DirectionKind = 'OBSERVATION' | 'HYPOTHESIS' | 'PREDICTION';
+export type EvidenceStrength = 'STRONG' | 'MODERATE' | 'LIMITED';
+
+export interface EmergingDirection {
+  statement: string;
+  kind: DirectionKind;
+  evidenceStrength: EvidenceStrength;
+  paperKeys: string[];
+}
+
 export interface OutlookReportModel {
   fingerprint: string;
   title: string;
   mode?: OutlookMode;
+  /** "Büyük resim": what the selected developments collectively say (outlook-v4 framing). */
   synthesis: OutlookClaim;
+  /** outlook-v4: promising directions, each labelled observation / hypothesis / prediction. */
+  emergingDirections?: EmergingDirection[];
+  /** outlook-v4: the week's overview for the front page (cites the papers it mentions). */
+  weekOverview?: OutlookClaim;
   /** "Kaynakların gösterdiği": facts reported by the cited papers. */
   evidence: OutlookClaim[];
   /** "PaperMorning yorumu": cross-paper inference, explicitly not established fact. */

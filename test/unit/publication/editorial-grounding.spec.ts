@@ -78,25 +78,26 @@ function view(overrides: Partial<ResearchPaperView> = {}): ResearchPaperView {
   };
 }
 
-function articleWith(evidenceBody: string, extra: Record<string, unknown> = {}) {
-  const data = cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor');
-  (data.sections as { key: string; body: string }[]).find((s) => s.key === 'evidence')!.body =
-    evidenceBody;
-  return { ...data, ...extra };
+function articleWith(findings: string, extra: Record<string, unknown> = {}) {
+  return {
+    ...cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor'),
+    findings,
+    ...extra,
+  };
 }
 
 const REPORTED =
   'Yazarlar, iki platform ve beş referans yörüngeden oluşan on kombinasyonun dokuzunda konum RMSE değerinin %15–60 azaldığını bildiriyor.';
 
-describe('article evidence grounding (first issue regression: 9 of 10 combinations)', () => {
-  it('versions the expanded brief while preserving the article schema', () => {
-    expect(ARTICLE_PROMPT_VERSION).toBe('article-v3');
-    expect(ARTICLE_SCHEMA_VERSION).toBe(2);
+describe('article-v2 evidence grounding (first issue regression: 9 of 10 combinations)', () => {
+  it('is a new prompt/schema version, so article-v1 variants are never reused', () => {
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v5');
+    expect(ARTICLE_SCHEMA_VERSION).toBe(3);
   });
 
   it('instructs reported / unknown / interpretation separation with the actual example', () => {
-    expect(ARTICLE_SYSTEM_PROMPT).toContain('Makalenin bildirdiği');
-    expect(ARTICLE_SYSTEM_PROMPT).toContain('Bilinmeyen');
+    expect(ARTICLE_SYSTEM_PROMPT).toContain('makalenin bildirdiği');
+    expect(ARTICLE_SYSTEM_PROMPT).toContain('bilinmeyen');
     expect(ARTICLE_SYSTEM_PROMPT).toContain("PaperMorning'in yorumu");
     expect(ARTICLE_SYSTEM_PROMPT).toContain('onuncu kombinasyonda iyileşme olmadı');
     expect(ARTICLE_SYSTEM_PROMPT).toContain('Kalan bir kombinasyonun sonucu özette belirtilmiyor');
@@ -136,8 +137,8 @@ describe('article evidence grounding (first issue regression: 9 of 10 combinatio
       }),
       groundingSourcesOf(view()),
     );
-    expect(content.notReported).toHaveLength(4);
-    expect(content.notReported![0]).toBe('Kalan bir kombinasyonun sonucu özette belirtilmiyor.');
+    expect(content.notReported).toHaveLength(3); // FULL_PAGE keeps at most three
+    expect(content.notReported[0]).toBe('Kalan bir kombinasyonun sonucu özette belirtilmiyor.');
   });
 
   it('also catches the inference inside the "not reported" list itself', () => {
@@ -205,6 +206,134 @@ describe('analysis validation catches the same error for newly written analyses'
   });
 });
 
+describe('article-v3 / outlook-v3: scope of absence for abstract-only sources', () => {
+  const PUBLISHED = 'Simülasyondan gerçek robota aktarım bu çalışmada ele alınmıyor.';
+  const CORRECT = 'Simülasyondan gerçek robota aktarım özette ele alınmıyor.';
+  const withLimits = (limitations: string) => ({
+    ...cannedArticle('Öğrenilen artık model drone uçuşunu iyileştiriyor'),
+    limitations,
+  });
+
+  it('instructs the distinction with the published sentence as the counter-example', () => {
+    expect(ARTICLE_PROMPT_VERSION).toBe('article-v5');
+    expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${PUBLISHED}" yanlış`);
+    expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${CORRECT}" doğru`);
+    expect(ARTICLE_SYSTEM_PROMPT).toContain('hipotez');
+    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v4');
+    expect(OUTLOOK_SYSTEM_PROMPT).toContain('özette ele alınmıyor');
+  });
+
+  it('rejects the published sentence for an abstract-only article, accepts the corrected one', () => {
+    expect(() => validateArticle(withLimits(PUBLISHED), groundingSourcesOf(view()))).toThrow(
+      `Article output invalid: absence in the abstract stated as absence in the study (write "özette ..."): "${PUBLISHED}"`,
+    );
+    expect(() => validateArticle(withLimits(CORRECT), groundingSourcesOf(view()))).not.toThrow();
+  });
+
+  it('also checks the "not reported" list, and the error stays retryable', () => {
+    try {
+      validateArticle(
+        { ...withLimits(CORRECT), notReported: ['Yazarlar gerçek robotta test etmiyor.'] },
+        groundingSourcesOf(view()),
+      );
+      throw new Error('expected a validation error');
+    } catch (error) {
+      expect(error).toBeInstanceOf(PublicationError);
+      expect((error as PublicationError).kind).toBe('VALIDATION_FAILED');
+      expect((error as PublicationError).retryable).toBe(true);
+    }
+  });
+
+  it('does not apply when the full text was read', () => {
+    const fullText = groundingSourcesOf(view({ coverage: ContentCoverage.FULL_TEXT }));
+    expect(fullText.abstractOnly).toBe(false);
+    expect(() => validateArticle(withLimits(PUBLISHED), fullText)).not.toThrow();
+  });
+
+  it('keeps numeric and unreported-combination checks in force alongside it', () => {
+    expect(() =>
+      validateArticle(withLimits(`${CORRECT} Hata %73 azaldı.`), groundingSourcesOf(view())),
+    ).toThrow(/numbers not present/);
+    expect(() =>
+      validateArticle(
+        withLimits(`${CORRECT} ${NINE_OF_TEN_UNSUPPORTED_TR}`),
+        groundingSourcesOf(view()),
+      ),
+    ).toThrow(/9\/10 reported/);
+  });
+
+  const meta = { fingerprint: 'f'.repeat(64), model: 'claude-sonnet-5-5' };
+  const papers = (n: number): OutlookPaper[] =>
+    Array.from({ length: n }, (_, i) => ({
+      paperKey: `P${i + 1}`,
+      view: view({ analysisId: `an-${i + 1}` }),
+    }));
+
+  it('outlook: rejects study-scope absence for abstract-only papers', () => {
+    const base = cannedOutlook(['P1']);
+    expect(() =>
+      validateOutlook(
+        { ...base, development: { ...(base.development as object), uncertainties: [PUBLISHED] } },
+        papers(1),
+        meta,
+      ),
+    ).toThrow(/absence in an abstract stated as absence in the study/);
+    expect(() =>
+      validateOutlook(
+        { ...base, development: { ...(base.development as object), uncertainties: [CORRECT] } },
+        papers(1),
+        meta,
+      ),
+    ).not.toThrow();
+  });
+
+  it('outlook: a cross-study report must relate the papers or say why it cannot', () => {
+    const base = cannedOutlook(['P1', 'P2', 'P3']);
+    expect(() => validateOutlook({ ...base, contrasts: [] }, papers(3), meta)).toThrow(
+      /cross-study report needs a relationship, agreement or disagreement/,
+    );
+    // A "contrast" citing a single paper is not one.
+    expect(() =>
+      validateOutlook(
+        { ...base, contrasts: [{ statement: 'Ayrışma: tek kaynak.', paperKeys: ['P1'] }] },
+        papers(3),
+        meta,
+      ),
+    ).toThrow(/cross-study report needs/);
+    const honest = validateOutlook(
+      {
+        ...base,
+        contrasts: [],
+        insufficientEvidence: {
+          academic: null,
+          industry: null,
+          synthesis:
+            'Bu sayıdaki çalışmalar farklı sorunlara odaklandığı için ortak sonuç kurulamadı.',
+        },
+      },
+      papers(3),
+      meta,
+    );
+    expect(honest.mode).toBe('CROSS_STUDY');
+    expect(validateOutlook(base, papers(3), meta).contrasts).toEqual([
+      expect.objectContaining({ paperKeys: ['P1', 'P2'] }),
+    ]);
+  });
+
+  it('outlook-v3 asks for relationships, agreements, disagreements and gaps without consensus', () => {
+    for (const phrase of [
+      '"İlişki:"',
+      '"Uyuşma:"',
+      '"Ayrışma:"',
+      '"Boşluk:"',
+      'ilişki uydurma',
+      'genel uzlaşısını',
+    ]) {
+      expect(OUTLOOK_SYSTEM_PROMPT).toContain(phrase);
+    }
+  });
+});
+
 describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () => {
   const analysisOf = (statement: string) => ({
     summary: 'A systematic review of learned manipulation policies in clinical robotics.',
@@ -267,7 +396,7 @@ describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () =>
       articleWith(ROLLOUTS_ARTICLE_TR),
       groundingSourcesOf(rollouts()),
     );
-    expect(content.sections.find((s) => s.key === 'evidence')!.body).toBe(ROLLOUTS_ARTICLE_TR);
+    expect(content.findings).toBe(ROLLOUTS_ARTICLE_TR);
   });
 
   it('article: a standalone "470" is a different quantity and is rejected with its location', () => {
@@ -284,7 +413,7 @@ describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () =>
     }
     expect(message).toBe(
       'Article output invalid: numbers not present in the analysis/abstract: 470 ' +
-        '[sections[evidence].body: "Yazarlar 470 deneme koşusunu değerlendiriyor."]',
+        '[findings: "Yazarlar 470 deneme koşusunu değerlendiriyor."]',
     );
   });
 
@@ -296,7 +425,7 @@ describe('numeric grounding by value (Geveze 2026-11-28 false positives)', () =>
     );
     expect(() =>
       validateArticle(articleWith('Konum hatası %75 azaldı.'), groundingSourcesOf(view())),
-    ).toThrow(/numbers not present.*: 75 \[sections\[evidence\]\.body/);
+    ).toThrow(/numbers not present.*: 75 \[findings/);
     expect(() =>
       validateArticle(articleWith('Konum hatası %15–60 azaldı.'), groundingSourcesOf(view())),
     ).not.toThrow();
@@ -360,19 +489,17 @@ describe('dimension vs billion: the 2026-11-28 retry failure ("3B" = üç boyutl
         openQuestions: [],
       },
     });
-  const withProblem = (body: string) => {
-    const data = cannedArticle('Dil modelleri kavramada zorlanıyor');
-    (data.sections as { key: string; body: string }[]).find((s) => s.key === 'problem')!.body =
-      body;
-    return data;
-  };
+  const withProblem = (context: string) => ({
+    ...cannedArticle('Dil modelleri kavramada zorlanıyor'),
+    context,
+  });
 
   it('accepts the exact production sentence when the source says "3D gripper poses"', () => {
     const content = validateArticle(
       withProblem(GRIPPER_PROBLEM_TR),
       groundingSourcesOf(gripper(GRIPPER_ABSTRACT)),
     );
-    expect(content.sections.find((s) => s.key === 'problem')!.body).toBe(GRIPPER_PROBLEM_TR);
+    expect(content.context).toBe(GRIPPER_PROBLEM_TR);
   });
 
   it('still rejects "3B" when the source has no 3D evidence, with field and context', () => {
@@ -381,7 +508,7 @@ describe('dimension vs billion: the 2026-11-28 retry failure ("3B" = üç boyutl
     sources.numbers = sources.numbers.replace(/3D /g, ''); // the analysis says 3D as well
     expect(() => validateArticle(withProblem(GRIPPER_PROBLEM_TR), sources)).toThrow(
       'Article output invalid: numbers not present in the analysis/abstract: 3B ' +
-        '[sections[problem].body: "…eri, genişletilmiş akıl yürütmeyle bile 3B gripper pozlarını zayıf tahmin ediyor."]',
+        '[context: "…eri, genişletilmiş akıl yürütmeyle bile 3B gripper pozlarını zayıf tahmin ediyor."]',
     );
   });
 
@@ -391,7 +518,7 @@ describe('dimension vs billion: the 2026-11-28 retry failure ("3B" = üç boyutl
         withProblem('Model 3B parametreye sahip.'),
         groundingSourcesOf(gripper(GRIPPER_ABSTRACT)),
       ),
-    ).toThrow(/numbers not present in the analysis\/abstract: 3B \[sections\[problem\]\.body/);
+    ).toThrow(/numbers not present in the analysis\/abstract: 3B \[context/);
   });
 });
 
@@ -405,8 +532,8 @@ describe('outlook-v2: single-study vs cross-study', () => {
   const claim = (statement: string, paperKeys: string[]) => ({ statement, paperKeys });
 
   it('is a new prompt/schema version with explicit single and multi-paper instructions', () => {
-    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v2');
-    expect(OUTLOOK_SCHEMA_VERSION).toBe(2);
+    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v4');
+    expect(OUTLOOK_SCHEMA_VERSION).toBe(3);
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('MOD: TEK_ÇALIŞMA');
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('MOD: ÇOKLU_ÇALIŞMA');
     expect(OUTLOOK_SYSTEM_PROMPT).toMatch(/"Eğilim", "uzlaşı"/);
