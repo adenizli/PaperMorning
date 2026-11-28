@@ -67,6 +67,8 @@ export class OpenAlexClient {
 export interface OpenAccessLocation {
   pdfUrl: string;
   license: string | null;
+  /** OpenAlex: publishedVersion | acceptedVersion | submittedVersion (null when unknown). */
+  version: string | null;
 }
 
 interface OpenAlexOaWork {
@@ -75,6 +77,7 @@ interface OpenAlexOaWork {
     pdf_url?: string | null;
     license?: string | null;
     is_oa?: boolean | null;
+    version?: string | null;
   } | null;
 }
 
@@ -82,7 +85,11 @@ interface OpenAlexOaWork {
 export function mapOpenAccess(work: OpenAlexOaWork): OpenAccessLocation | null {
   const location = work.best_oa_location;
   if (!work.open_access?.is_oa || location?.is_oa === false || !location?.pdf_url) return null;
-  return { pdfUrl: location.pdf_url, license: location.license ?? null };
+  return {
+    pdfUrl: location.pdf_url,
+    license: location.license ?? null,
+    version: location.version ?? null,
+  };
 }
 
 export function mapOpenAlexWork(work: OpenAlexWork): AcademicRecord | null {

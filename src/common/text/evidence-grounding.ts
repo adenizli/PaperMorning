@@ -254,14 +254,17 @@ export function findAbsenceInferences(generated: string[], source: string): Abse
  *   "Sistem insan müdahalesi içermiyor" describes the method and is allowed;
  * - allowed: a clause scoped to the abstract ("özet…") or, when excerpts were given, to the
  *   inspected passages ("incelenen bölümlerde"), about what PaperMorning read ("tam metin ...
- *   incelenmedi"), attributed to the authors ("yazarlar ... belirtiyor"), or explicitly uncertain
- *   ("bilinmiyor", "belirsiz").
+ *   incelenmedi"), or explicitly uncertain ("bilinmiyor", "belirsiz"). Attribution to the
+ *   authors ("yazarlar ... belirtiyor") is not an exemption: the attributed negative must itself
+ *   be stated in the evidence.
  * - allowed: an EXPLICITLY REPORTED negative. When the evidence the writer was given states the
  *   negative itself, it is a reported result, not missing evidence: a work that presents itself
- *   as non-empirical ("In this perspective ...", "no experimental data") licenses "ampirik bulgu
- *   yok"; "their applicability to neuroregeneration remains to be tested" licenses "nörorejenerasyona
- *   uygulanabilirliği sınanmamış" (same kind of negative AND a shared anchor: a cognate term or a
- *   number). Silence never licenses anything.
+ *   as non-empirical ("In this perspective ...", "no experimental data") licenses only claims
+ *   about the work's empirical basis ("ampirik bulgu yok", "çalışma deneysel değil");
+ *   "their applicability to neuroregeneration remains to be tested" licenses only a testing claim
+ *   about the same subject ("nörorejenerasyona uygulanabilirliği sınanmamış"), linked by a
+ *   specific shared term (never a number or a generic scientific word). Silence never licenses
+ *   anything.
  * Exemptions apply per clause: "Özette bildirilmiyor; çalışma deneysel olarak sınanmamış" is still
  * flagged for its second clause. Epistemic verbs about evidence ("göstermiyor", "doğrulamıyor")
  * are not flagged.
@@ -340,9 +343,6 @@ const READING_SCOPE = /tam\s+metin|tam\s+metn|papermorning/;
 const EXCERPT_SCOPE = new RegExp(
   `(?<![${TR_LETTER}])(?:incelenen|seçilen|seçilmiş|verilen|alıntılanan)\\s+(?:${'[' + TR_LETTER + ']+\\s+'}){0,2}?(?:bölüm|kısım|pasaj|alıntı)`,
 );
-const ATTRIBUTION = new RegExp(
-  `(?<![${TR_LETTER}])(?:belirt|bildir|vurgula|ifade\\s+ed|not\\s+ed|kabul\\s+ed|aktar|söyl)(?:iyor|ıyor|uyor|üyor|mekte|makta|ir|ır|ur|ür|di|dı|du|dü|miş|mış)`,
-);
 const EXPLICIT_UNCERTAINTY =
   /bilinmiyor|bilinmemektedir|belirsiz|net değil|açık değil|anlaşılmıyor/;
 
@@ -392,12 +392,16 @@ export function findStudyScopeAbsenceClaims(
   return claims;
 }
 
+/**
+ * Scoped to what was read, or explicitly uncertain. Attribution ("yazarlar ... belirtiyor") is
+ * NOT a scope: an attributed negative is still a claim about the study and needs an explicit
+ * negative in the evidence (see licensedByExplicitNegative).
+ */
 function isScoped(clause: string, options: ScopeCheckOptions): boolean {
   return (
     ABSTRACT_SCOPE.test(clause.replace(SUMMARY_ADVERB, ' ')) ||
     READING_SCOPE.test(clause) ||
     (options.excerpts === true && EXCERPT_SCOPE.test(clause)) ||
-    ATTRIBUTION.test(clause) ||
     EXPLICIT_UNCERTAINTY.test(clause)
   );
 }
@@ -405,8 +409,17 @@ function isScoped(clause: string, options: ScopeCheckOptions): boolean {
 // ---------------------------------------------------------------------------------------------
 // Explicitly reported negatives (source side, English or Turkish; matched lower-cased).
 
-/** What the claim is about: the empirical basis of the work, or testing/validating something. */
-const CLAIM_EMPIRICAL = /ampirik|empirik|deneysel|deney(?!im)|gözlem\s+veri/;
+/**
+ * A claim about the WORK's empirical basis as a whole: "ampirik bulgu/veri yok", "deney
+ * içermiyor", "çalışma deneysel değil". Not "X deneysel olarak sınanmamış" (a specific claim).
+ */
+const WHOLE_WORK_EMPIRICAL = new RegExp(
+  [
+    `(?<![${TR_LETTER}])(?:ampirik|empirik|deneysel)\\s+(?:bir\\s+)?(?:bulgu|veri|sonuç|kanıt|değerlendirme|doğrulama|çalışma|deney)`,
+    `(?<![${TR_LETTER}])deney(?:ler)?(?:i|e)?\\s+(?:içer|yapıl|sunul|bildiril|raporlan|yer\\s+al)`,
+    NON_EMPIRICAL_NATURE.source,
+  ].join('|'),
+);
 const CLAIM_TESTING =
   /sına|test|doğrula|değerlendiril|uygulanabilirli|denen|kanıtlan|valide|deneme/;
 
@@ -458,29 +471,39 @@ function explicitNegatives(evidence: string): ExplicitNegatives {
 }
 
 function licensedByExplicitNegative(clause: string, negatives: ExplicitNegatives): boolean {
-  const aboutEmpirics = CLAIM_EMPIRICAL.test(clause);
-  const aboutTesting = CLAIM_TESTING.test(clause);
-  if (!aboutEmpirics && !aboutTesting) return false;
-  // The work itself says it has no empirical part: nothing in it was tested empirically.
-  if (negatives.nonEmpiricalWork) return true;
-  // A specific "X remains to be tested" licenses only a testing claim about that same X.
-  return aboutTesting && negatives.untested.some((sentence) => sharesAnchor(clause, sentence));
+  // The work itself says it has no empirical part: that licenses only claims about the WORK's
+  // empirical basis ("ampirik bulgu yok", "çalışma deneysel değil"), never a claim that some
+  // specific thing was not tested.
+  if (negatives.nonEmpiricalWork && WHOLE_WORK_EMPIRICAL.test(clause)) return true;
+  // A specific "X remains to be tested" licenses only a testing claim about that same X, linked
+  // by a specific shared term (not a number, not a generic scientific word).
+  return (
+    CLAIM_TESTING.test(clause) &&
+    negatives.untested.some((sentence) => sharesAnchor(clause, sentence))
+  );
 }
 
-/** Generic loanwords that would anchor anything to anything. */
-const GENERIC_COGNATES = [
-  'algorit',
-  'simulas',
-  'teknolo',
-  'potansi',
-  'perform',
-  'optimiz',
-  'paramet',
-  'analiti',
-  'sistema',
-  'metodol',
-  'eksperi',
-];
+/**
+ * Generic scientific loanwords (either language) that would anchor anything to anything; their
+ * 7-character cognate keys never count as a shared subject.
+ */
+const GENERIC_WORDS = [
+  'algorithm algoritma simulation simülasyon technology teknoloji potential potansiyel',
+  'performance performans optimization optimizasyon parameter parametre analytical analitik',
+  'systematic sistematik methodology metodoloji experiment eksperiment experimental',
+  'transfer protocol protokol procedure prosedür strategy strateji control kontrol',
+  'application aplikasyon validation validasyon evaluation evaluasyon platform prototype',
+  'prototip material materyal mechanism mekanizma standard standart implementation',
+  'integration entegrasyon configuration konfigürasyon calibration kalibrasyon',
+  'classification klasifikasyon robotic robotik dynamic dinamik statistic istatistik',
+  'molecular moleküler quantum kuantum framework benchmark dataset hypothesis hipotez',
+  'concept konsept specific spesifik efficient efektif effective practical pratik',
+]
+  .join(' ')
+  .split(' ');
+const GENERIC_KEYS = [...new Set(GENERIC_WORDS.map((w) => cognateKey(w).slice(0, 7)))].filter(
+  (k) => k.length === 7,
+);
 
 /**
  * Turkish/English loanword key: "nörorejenerasyona" and "neuroregeneration" both become
@@ -509,19 +532,17 @@ export function cognateKey(token: string): string {
     .replace(/(.)\1+/g, '$1');
 }
 
-function anchorKeys(text: string): { words: string[]; numbers: Set<string> } {
-  const words = (text.match(/\p{L}{6,}/gu) ?? [])
+/** Specific terms only: numbers and generic scientific words never anchor a licence. */
+function anchorKeys(text: string): string[] {
+  return (text.match(/\p{L}{6,}/gu) ?? [])
     .map(cognateKey)
-    .filter((k) => k.length >= 7 && !GENERIC_COGNATES.some((g) => k.startsWith(g)));
-  const numbers = new Set(text.match(/\d+(?:[.,]\d+)?/g) ?? []);
-  return { words, numbers };
+    .filter((k) => k.length >= 7 && !GENERIC_KEYS.some((g) => k.startsWith(g)));
 }
 
 function sharesAnchor(claim: string, sourceSentence: string): boolean {
   const a = anchorKeys(claim);
   const b = anchorKeys(sourceSentence);
-  if ([...a.numbers].some((n) => b.numbers.has(n))) return true;
-  return a.words.some((x) => b.words.some((y) => commonPrefix(x, y) >= 7));
+  return a.some((x) => b.some((y) => commonPrefix(x, y) >= 7));
 }
 
 function commonPrefix(a: string, b: string): number {

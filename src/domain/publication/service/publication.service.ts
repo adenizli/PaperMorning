@@ -241,12 +241,13 @@ export class PublicationService {
         (await this.groundingFailedSincePlan(pending, checkpoint.evidence, views, language)))
     ) {
       checkpoint.evidence = await this.attachEvidence(
+        selection,
         pending,
         views,
         language,
         profile,
         lease,
-        checkpoint.evidence,
+        checkpoint,
       );
       run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
     }
@@ -370,7 +371,14 @@ export class PublicationService {
   ): Promise<boolean> {
     for (const item of pending) {
       const decision = plan[item.analysisId];
-      if (decision?.status === 'ATTACHED' || decision?.gaps.includes('GROUNDING_FAILURE')) continue;
+      // Already tried for this edition, or already planned with the failure: nothing new to do.
+      if (
+        decision?.status === 'ATTACHED' ||
+        decision?.attempted ||
+        decision?.gaps.includes('GROUNDING_FAILURE')
+      ) {
+        continue;
+      }
       const view = views.get(item.analysisId)!;
       const issues = await this.writer.priorIssues(view, language, item.knowledgeLevel);
       if (evidenceGaps(view, issues).includes('GROUNDING_FAILURE')) return true;
@@ -385,13 +393,16 @@ export class PublicationService {
     views: Map<string, ResearchPaperView>,
     language: string,
     level: KnowledgeLevel,
+    evidence: Record<string, EvidenceDecision> = {},
   ): Promise<number> {
     let needed = 0;
     for (const item of toWrite) {
       const view = views.get(item.analysisId)!;
       const format = formatOf(item);
-      if (!(await this.writer.isCached(view, language, item.knowledgeLevel, format))) {
-        needed += this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format);
+      // An article that will be written with passages costs (and reserves) its passages too.
+      const pack = evidence[item.analysisId]?.pack ?? null;
+      if (!(await this.writer.isCached(view, language, item.knowledgeLevel, format, pack))) {
+        needed += this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format, pack);
       }
     }
     return (
@@ -415,17 +426,23 @@ export class PublicationService {
    * abstract.
    */
   private async attachEvidence(
+    edition: SelectedArticle[],
     allPending: SelectedArticle[],
     views: Map<string, ResearchPaperView>,
     language: string,
     profile: ReaderProfileModel,
     lease: RunLease,
-    previous: Record<string, EvidenceDecision> = {},
+    checkpoint: PublicationCheckpoint,
   ): Promise<Record<string, EvidenceDecision>> {
     const limits = this.config.evidence;
-    // Passages already attached stay exactly as checkpointed and count against the limits.
-    const kept = Object.entries(previous).filter(([, d]) => d.status === 'ATTACHED');
-    const pending = allPending.filter((item) => previous[item.analysisId]?.status !== 'ATTACHED');
+    const previous = checkpoint.evidence ?? {};
+    // Earlier retrieval attempts of this edition (attached or failed) stay exactly as
+    // checkpointed, are never repeated and count against the limits.
+    const tried = (d: EvidenceDecision) => d.status === 'ATTACHED' || d.attempted === true;
+    const kept = Object.entries(previous).filter(([, d]) => tried(d));
+    const pending = allPending.filter(
+      (item) => !previous[item.analysisId] || !tried(previous[item.analysisId]),
+    );
     const issues = new Map(
       await Promise.all(
         pending.map(
@@ -454,10 +471,12 @@ export class PublicationService {
     const candidates = planEvidence(pending, views, issues, limits.maxTokensPerArticle);
     if (candidates.length === 0) return decisions;
 
+    // Slack against everything this edition still has to pay for: every unwritten article (with
+    // passages already attached), and the Ufuk Raporu over the WHOLE edition.
     const { remainingUsd } = await this.llm.budgetStatus();
     let slack =
       remainingUsd -
-      (await this.neededUsd(allPending, allPending, views, language, leadLevelOf(profile)));
+      (await this.neededUsd(edition, allPending, views, language, leadLevelOf(profile), decisions));
     let papers = kept.length;
     let tokens = kept.reduce((sum, [, d]) => sum + (d.pack?.tokens ?? 0), 0);
     for (const candidate of candidates) {
@@ -474,6 +493,10 @@ export class PublicationService {
       }
       const view = views.get(item.analysisId)!;
       await lease.assertHeld();
+      // Counted before the attempt and checkpointed after it: failures and retries of the run
+      // can never exceed the edition's retrieval limit.
+      papers++;
+      decision.attempted = true;
       let result;
       try {
         result = await this.evidence.getEvidence(view, { ...candidate.request, maxTokens: room });
@@ -483,6 +506,7 @@ export class PublicationService {
       }
       if (result.status !== 'ATTACHED') {
         decision.reason = `${result.status}: ${result.reason}`.slice(0, 300);
+        await this.persistEvidence(lease, checkpoint, decisions);
         continue;
       }
       const format = formatOf(item);
@@ -491,17 +515,32 @@ export class PublicationService {
         this.writer.worstCaseCostUsd(view, item.knowledgeLevel, format);
       if (extraUsd > slack) {
         decision.reason = `Daily budget leaves ${Math.max(0, slack).toFixed(4)} USD; the excerpts need up to ${extraUsd.toFixed(4)} USD more`;
+        await this.persistEvidence(lease, checkpoint, decisions);
         continue;
       }
       slack -= extraUsd;
-      papers++;
       tokens += result.pack.tokens;
-      decisions[item.analysisId] = { status: 'ATTACHED', gaps: candidate.gaps, pack: result.pack };
+      decisions[item.analysisId] = {
+        status: 'ATTACHED',
+        gaps: candidate.gaps,
+        attempted: true,
+        pack: result.pack,
+      };
+      await this.persistEvidence(lease, checkpoint, decisions);
     }
     this.logger.log(
       `Evidence ${profile.reader.userId}: ${papers} paper(s) with full-text excerpts (~${tokens} tokens) of ${candidates.length} with a gap; ${pending.length - candidates.length} on the abstract alone`,
     );
     return decisions;
+  }
+
+  private async persistEvidence(
+    lease: RunLease,
+    checkpoint: PublicationCheckpoint,
+    decisions: Record<string, EvidenceDecision>,
+  ): Promise<void> {
+    checkpoint.evidence = { ...decisions };
+    await lease.checkpoint(PublicationStage.WRITING, checkpoint);
   }
 
   private async loadViews(

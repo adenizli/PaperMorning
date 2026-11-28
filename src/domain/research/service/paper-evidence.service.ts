@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { PublicationStatus } from '../../../common/enum/research.enum';
 import { fingerprint } from '../../../common/text/fingerprint';
 import { AppConfig } from '../../../config/app.config';
 import { AcademicSourceService } from '../../../service/academic-source/academic-source.service';
@@ -19,11 +20,36 @@ import {
   PaperDocumentModel,
 } from '../model/paper-evidence.model';
 import { PaperEvidenceRepositoryService } from '../repository/paper-evidence-repository.service';
-import { PaperRepositoryService } from '../repository/paper-repository.service';
 import { PaperVersionRepositoryService } from '../repository/paper-version-repository.service';
-import { EVIDENCE_SELECTION_VERSION, evidenceTokens, selectEvidence } from './evidence-selection';
+import {
+  documentMatchesAbstract,
+  EVIDENCE_SELECTION_VERSION,
+  evidenceTokens,
+  selectEvidence,
+} from './evidence-selection';
 
-const ARXIV_ID = /^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?\/\d{7})$/i;
+/** An arXiv record id with its exact revision: "2611.00001v2", "hep-th/9901001v1". */
+const ARXIV_REVISION = /^(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?\/\d{7})(v\d{1,3})$/i;
+
+/** OpenAlex location versions that are the same kind of text as the analysed version. */
+const SAME_VERSION_KIND: Record<PublicationStatus, string[]> = {
+  [PublicationStatus.PEER_REVIEWED]: ['publishedVersion', 'acceptedVersion'],
+  [PublicationStatus.PREPRINT]: ['submittedVersion'],
+  [PublicationStatus.UNKNOWN]: [],
+};
+
+interface ResolvedSource {
+  sourceKind: 'ARXIV' | 'OPENALEX_OA';
+  sourceUrl: string;
+  url: string;
+  license: string | null;
+  /** Set when the copy is not pinned to the analysed revision: it must carry this abstract. */
+  abstract: string | null;
+}
+interface Unresolved {
+  kind: 'NO_OPEN_ACCESS' | 'VERSION_UNVERIFIED' | 'VERSION_MISMATCH';
+  unavailable: string;
+}
 
 type Located =
   | { ok: true; doc: PaperDocumentModel; extraction: DocumentExtractionModel }
@@ -43,7 +69,6 @@ export class PaperEvidenceService {
     private readonly config: AppConfig,
     private readonly repo: PaperEvidenceRepositoryService,
     private readonly versions: PaperVersionRepositoryService,
-    private readonly papers: PaperRepositoryService,
     private readonly sources: AcademicSourceService,
     @Inject(DOCUMENT_FETCHER) private readonly fetcher: DocumentFetcher,
   ) {}
@@ -166,15 +191,20 @@ export class PaperEvidenceService {
       };
     }
 
-    const source = await this.resolveSource(paperVersionId);
-    if ('unavailable' in source) {
+    const resolved = await this.resolveSource(paperVersionId);
+    if ('unavailable' in resolved) {
       await this.record(paperVersionId, {
         status: DocumentStatus.UNAVAILABLE,
-        errorKind: 'NO_OPEN_ACCESS',
-        errorMessage: source.unavailable,
+        errorKind: resolved.kind,
+        errorMessage: resolved.unavailable,
       });
-      return { ok: false, status: 'UNAVAILABLE', reason: source.unavailable };
+      return {
+        ok: false,
+        status: 'UNAVAILABLE',
+        reason: `${resolved.kind}: ${resolved.unavailable}`,
+      };
     }
+    const { abstract, ...source } = resolved;
 
     let fetched;
     try {
@@ -227,6 +257,21 @@ export class PaperEvidenceService {
         };
       }
     }
+    // A copy not pinned to the analysed revision must carry the analysed abstract.
+    if (abstract !== null && !documentMatchesAbstract(extraction.blocks, abstract)) {
+      const message = 'The open-access copy does not carry the analysed abstract';
+      await this.record(paperVersionId, {
+        status: DocumentStatus.UNAVAILABLE,
+        ...source,
+        finalUrl: fetched.finalUrl,
+        contentType: fetched.contentType,
+        sha256: fetched.sha256,
+        sizeBytes: fetched.bytes.length,
+        errorKind: 'IDENTITY_MISMATCH',
+        errorMessage: message,
+      });
+      return { ok: false, status: 'UNAVAILABLE', reason: `IDENTITY_MISMATCH: ${message}` };
+    }
     const doc = await this.record(paperVersionId, {
       status: DocumentStatus.READY,
       ...source,
@@ -238,44 +283,60 @@ export class PaperEvidenceService {
     return { ok: true, doc, extraction };
   }
 
-  /** arXiv copy of the exact version when there is one, else OpenAlex's open-access location. */
-  private async resolveSource(paperVersionId: string): Promise<
-    | {
-        sourceKind: 'ARXIV' | 'OPENALEX_OA';
-        sourceUrl: string;
-        url: string;
-        license: string | null;
-      }
-    | { unavailable: string }
-  > {
+  /**
+   * The open-access copy of EXACTLY the analysed version, or nothing (abstract-only coverage):
+   * - an arXiv record: that record's own revision ("2611.00001v2"); an arXiv record that names no
+   *   revision is not used (the latest revision may not be the analysed one);
+   * - an OpenAlex record: only that record's own best open-access location, and only when the
+   *   location is the same kind of version (peer-reviewed <-> published/accepted manuscript,
+   *   preprint <-> submitted version). An arXiv preprint is never used for a peer-reviewed
+   *   version. Such locations are not pinned to a revision, so the document must also carry the
+   *   analysed abstract (checked after extraction).
+   */
+  private async resolveSource(paperVersionId: string): Promise<ResolvedSource | Unresolved> {
     const version = await this.versions.findById(paperVersionId);
-    if (!version) return { unavailable: 'Paper version not found' };
-    const [paper] = await this.papers.findByIds([version.paperId]);
-    if (paper?.arxivId && ARXIV_ID.test(paper.arxivId)) {
-      const label =
-        version.source === 'ARXIV' && /^v\d{1,3}$/.test(version.versionLabel ?? '')
-          ? version.versionLabel!
-          : '';
-      // export.arxiv.org is arXiv's host for programmatic access.
-      const url = `https://export.arxiv.org/pdf/${paper.arxivId}${label}`;
-      return { sourceKind: 'ARXIV', sourceUrl: url, url, license: null };
-    }
-    if (paper?.openAlexId) {
-      try {
-        const location = await this.sources.openAccessLocation(paper.openAlexId);
-        if (location) {
-          return {
-            sourceKind: 'OPENALEX_OA',
-            sourceUrl: location.pdfUrl,
-            url: location.pdfUrl,
-            license: location.license,
-          };
-        }
-      } catch (error) {
-        return { unavailable: `Open-access lookup failed: ${(error as Error).message}` };
+    if (!version) return { kind: 'NO_OPEN_ACCESS', unavailable: 'Paper version not found' };
+    if (version.source === 'ARXIV') {
+      const exact = ARXIV_REVISION.exec(version.sourceRecordId);
+      if (!exact) {
+        return {
+          kind: 'VERSION_UNVERIFIED',
+          unavailable: `arXiv record ${version.sourceRecordId} names no exact revision`,
+        };
       }
+      // export.arxiv.org is arXiv's host for programmatic access.
+      const url = `https://export.arxiv.org/pdf/${exact[1]}${exact[2]}`;
+      return { sourceKind: 'ARXIV', sourceUrl: url, url, license: null, abstract: null };
     }
-    return { unavailable: 'No open-access full text is known for this paper' };
+    let location;
+    try {
+      location = await this.sources.openAccessLocation(version.sourceRecordId);
+    } catch (error) {
+      return {
+        kind: 'NO_OPEN_ACCESS',
+        unavailable: `Open-access lookup failed: ${(error as Error).message}`,
+      };
+    }
+    if (!location) {
+      return { kind: 'NO_OPEN_ACCESS', unavailable: 'No open-access full text is known' };
+    }
+    const accepted = SAME_VERSION_KIND[version.publicationStatus];
+    if (!location.version || !accepted.includes(location.version)) {
+      return {
+        kind: 'VERSION_MISMATCH',
+        unavailable: `Open-access copy is a ${location.version ?? 'unspecified'} version; the analysed version is ${version.publicationStatus}`,
+      };
+    }
+    if (!version.abstract) {
+      return { kind: 'VERSION_UNVERIFIED', unavailable: 'No abstract to verify the copy against' };
+    }
+    return {
+      sourceKind: 'OPENALEX_OA',
+      sourceUrl: location.pdfUrl,
+      url: location.pdfUrl,
+      license: location.license,
+      abstract: version.abstract,
+    };
   }
 
   private record(

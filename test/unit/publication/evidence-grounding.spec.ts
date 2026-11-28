@@ -78,6 +78,8 @@ describe('abstract-only scope: absence in the abstract is not absence in the stu
     PUBLISHED,
     'Simülasyondan gerçek robota aktarım ele alınmıyor.',
     'Yazarlar yöntemi gerçek bir robotta test etmiyor.',
+    // Attribution is not a scope: the authors must be shown to say it (evidence given).
+    'Yazarlar gerçek robotta test etmediklerini belirtiyor.',
     'Makale gerçek dünya deneyleri içermiyor.',
     'Çalışma açık kaynak kod sunmuyor.',
     'Yöntem gerçek donanımda doğrulanmamış.',
@@ -94,7 +96,6 @@ describe('abstract-only scope: absence in the abstract is not absence in the stu
     CORRECT,
     'Gerçek robot deneyleri özette yer almıyor.',
     'Özete göre yöntem gerçek donanımda test edilmemiş.',
-    'Yazarlar gerçek robotta test etmediklerini belirtiyor.',
     'Gerçek robotta test edilip edilmediği bilinmiyor.',
     'Hesaplama maliyeti belirtilmiyor.', // reporting verb without the study as subject
     'Kalan bir kombinasyonun sonucu özette belirtilmiyor.',

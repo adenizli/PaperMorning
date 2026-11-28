@@ -204,6 +204,20 @@ describe('adaptive evidence (PostgreSQL)', () => {
     expect(fetcher.calls).toHaveLength(tried);
   });
 
+  it('failed downloads count against the edition limit, across retries of the run', async () => {
+    fetcher = new FakeDocumentFetcher(
+      () => new DocumentFetchError('TIMEOUT', 'Download timed out'),
+    );
+    await boot();
+    for (let i = 0; i < 3; i++) await seedAnalyzedPaper(app, 'robotics', { abstractSuffix: LONG });
+    const result = await prepare(await createReader(app, 'reader_limit', topics));
+    expect(result.outcome).toBe('READY');
+    expect(fetcher.calls).toHaveLength(2); // three papers with a gap, limit 2, both attempts failed
+    const decisions = Object.values(result.run!.checkpoint.evidence!);
+    expect(decisions.filter((d) => d.attempted)).toHaveLength(2);
+    expect(decisions.find((d) => !d.attempted)!.reason).toMatch(/limit of 2 retrieved paper/);
+  });
+
   it('a document that is not a usable paper (no text layer / landing page) is never sent', async () => {
     fetcher = new FakeDocumentFetcher(() => ({
       bytes: Buffer.from('<html><body><h1>Sign in</h1><p>Abstract only.</p></body></html>'),

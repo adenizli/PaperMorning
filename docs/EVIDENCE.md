@@ -15,12 +15,14 @@ PaperMorning kişisel bir bilim gazetesidir, kapsamlı bir literatür taraması 
         │ Öncelik: manşet → boşluk ağırlığı → bilimsel önem     │
         │ Yarım sayfa yalnızca önemliyse ya da kanıt hatasında │
         └──────────────────────────┬──────────────────────────┘
-                     en fazla 2 makale, makale ≤ 2500, sayı ≤ 5000 tahmini token,
-                     günlük bütçe ek girdiyi karşılayabiliyorsa
+                     en fazla 2 indirme DENEMESİ (başarısızlar ve tekrarlar dahil, checkpoint'te),
+                     makale ≤ 2500, sayı ≤ 5000 tahmini token,
+                     günlük bütçe, sayının tüm yazılmamış yazıları (ekli pasajlarıyla) ve TÜM sayı için Ufuk Raporu ayrıldıktan sonra ek girdiyi karşılayabiliyorsa
         ┌──────────────────────────▼──────────────────────────┐
         │ Belge (paper_document, makale sürümü başına)          │  paper-evidence.service.ts
-        │  arXiv kopyası (export.arxiv.org/pdf/<id><sürüm>)    │
-        │  yoksa OpenAlex best_oa_location (is_oa + pdf_url)   │
+        │  yalnızca analiz edilen sürüm: arXiv kaydı → kendi   │
+        │  revizyonu (2611.00001v2); OpenAlex kaydı → kendi OA │
+        │  konumu, aynı tür sürüm + özet eşleşmesi              │
         │ İndirme: yalnızca https, genel IP (DNS cevabı da     │  safe-fetcher.ts
         │  denetlenir), ≤ 3 yönlendirme, ≤ 20 MB, 30 sn,       │  address-policy.ts
         │  PDF/HTML, sıkıştırmasız; ham baytlar saklanmaz       │
@@ -63,7 +65,8 @@ Pasajla yazılmış her makale `content.evidence` taşır: kanıt parmak izi, ka
 
 Reddedilen iki cümle: "Ampirik bulgu bildirilmiyor; çalışma açıkça deneysel değil, ileriye dönük." ve "Aday denklemlerin nörorejenerasyona uygulanabilirliği sınanmamış." Kapsam denetimi (`evidence-grounding.ts`) artık:
 
-- **Açıkça bildirilen olumsuz sonucu kabul eder.** Yazara verilen kanıt (özet, varsa pasajlar) olumsuzluğun kendisini söylüyorsa: çalışma kendini deneysel olmayan bir iş olarak tanıtıyorsa ("In this perspective…", "no experimental data") ve kaynakta deneysel iddia yoksa "ampirik bulgu yok / sınanmamış" kabul edilir; "their applicability to neuroregeneration remains to be tested" gibi bir cümle yalnızca **aynı konudaki** (ortak terim kökü: nörorejenerasyon ~ neuroregeneration, ya da ortak sayı) bir "sınanmamış" iddiasını destekler. Sessizlik hiçbir şeyi desteklemez.
+- **Açıkça bildirilen olumsuz sonucu kabul eder.** Yazara verilen kanıt (özet, varsa pasajlar) olumsuzluğun kendisini söylüyorsa: çalışma kendini deneysel olmayan bir iş olarak tanıtıyorsa ("In this perspective…", "no experimental data") ve kaynakta deneysel iddia yoksa **yalnızca çalışmanın deneysel temeli hakkındaki** iddialar ("ampirik bulgu yok", "çalışma deneysel değil", "deney içermiyor") kabul edilir; belirli bir şeyin sınanmadığı iddiası bu sınıflandırmayla kabul edilmez. "their applicability to neuroregeneration remains to be tested" gibi bir cümle yalnızca **aynı konudaki** bir "sınanmamış" iddiasını destekler; bağ, özgül bir ortak terim köküdür (nörorejenerasyon ~ neuroregeneration). Ortak bir sayı veya genel bilimsel kelime (protokol, transfer, algoritma, kalibrasyon …) bağ sayılmaz. Sessizlik hiçbir şeyi desteklemez.
+- **Atıf bir istisna değildir.** "Yazarlar … sınanmadığını belirtiyor" ancak kanıtta yazarlar bunu açıkça söylüyorsa geçer; aksi halde aynı kapsam reddi.
 - **Daha katıdır.** Kapsam istisnaları cümle değil yan cümle başınadır ("Özette bildirilmiyor; çalışma deneysel olarak sınanmamış" ikinci yarısı için reddedilir); "Özetle," (kısaca) özet kapsamı sayılmaz; "çalışma deneysel değil" bir çalışma kapsamı iddiasıdır.
 
 Üretimdeki özetler bu depoda yok; testler bu durumları ayıran deterministik özetlerle çalışır (`test/fixtures/evidence.fixture.ts`). Gerçek özetlerle kontrol: `article:check` (aşağıda), Claude çağrısı yapmaz.
@@ -113,5 +116,5 @@ Yarım kalmış çalıştırmalar: checkpoint'teki seçim ve **tamamlanmış yaz
 
 - Boşluk sinyalleri sezgiseldir (yöntem uzunluğu, sayı içeren bulgu, bulgu sayısı, kanıt reddi); gerçek sayılarla ayar gerekebilir.
 - Açık olumsuzluk tanıma bilerek dardır: İngilizce/Türkçe belirli kalıplar ve ortak terim kökü ister; desteklenmeyen doğru bir cümle reddedilip yeniden denenebilir (ekstra ≈ $0.01–0.02), yanlış bir cümle kabul edilmez.
-- Yalnızca arXiv ve OpenAlex'in açık erişim konumu; yayıncı sitelerinin çoğu HTML giriş sayfası verir ve "tam metin değil" diye atlanır. Taranmış PDF'ler (OCR), şekiller ve tablolar kapsam dışıdır; iki sütunlu düzende pasajlar sütun sırasıyla okunur.
+- Yalnızca analiz edilen sürümün kendi kopyası: revizyon numarası olmayan arXiv kaydı, hakemli sürüm için ön baskı, durumu bilinmeyen sürüm veya özeti tutmayan kopya kullanılmaz (`VERSION_UNVERIFIED`, `VERSION_MISMATCH`, `IDENTITY_MISMATCH`; özetle yazılır). Kaynaklar arXiv ve OpenAlex'in açık erişim konumu; yayıncı sitelerinin çoğu HTML giriş sayfası verir ve "tam metin değil" diye atlanır. Taranmış PDF'ler (OCR), şekiller ve tablolar kapsam dışıdır; iki sütunlu düzende pasajlar sütun sırasıyla okunur.
 - `EVIDENCE_RETRIEVAL_ENABLED` varsayılan olarak kapalıdır; açmak Geveze'den dış sitelere (arXiv, açık erişim depoları) giden istek demektir.

@@ -186,3 +186,24 @@ export function selectEvidence(
       tokens: estimateTokens(unit.text),
     }));
 }
+
+/** Share of the analysed abstract's terms a document's opening must contain to be the same text. */
+const IDENTITY_THRESHOLD = 0.7;
+const MIN_IDENTITY_TERMS = 8;
+
+/**
+ * Whether a document is the analysed paper: its abstract (or, without an "Abstract" heading, its
+ * opening text) contains most of the analysed abstract's content terms. Used for copies that are
+ * not pinned to the analysed revision; a different paper or a substantially revised abstract fails.
+ */
+export function documentMatchesAbstract(blocks: DocumentBlock[], abstract: string): boolean {
+  const wanted = [...new Set(contentTerms(abstract))];
+  if (wanted.length < MIN_IDENTITY_TERMS) return false;
+  const abstractBlocks = blocks.filter((b) => b.kind === 'ABSTRACT');
+  const opening = (abstractBlocks.length > 0 ? abstractBlocks : blocks)
+    .map((b) => b.text)
+    .join(' ')
+    .slice(0, 6000);
+  const present = new Set(contentTerms(opening));
+  return wanted.filter((t) => present.has(t)).length / wanted.length >= IDENTITY_THRESHOLD;
+}

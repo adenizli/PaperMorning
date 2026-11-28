@@ -55,6 +55,11 @@ export interface EvidenceDecision {
   gaps: string[];
   /** Why nothing was attached (no gap, not prioritised, unavailable, limits, budget). */
   reason?: string;
+  /**
+   * Retrieval was attempted for this edition (successful or not). Counts against the edition's
+   * paper limit for every later attempt of the run and is never attempted again.
+   */
+  attempted?: boolean;
   pack?: EvidencePack;
 }
 
