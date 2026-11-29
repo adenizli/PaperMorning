@@ -48,6 +48,9 @@ import { runPdfSmoke } from './pdf-smoke';
  *   article:trial --user <u> --date <d> (--analysis <id> | --match <title>) [--execute]
  *                       (one article, exact production inputs; dry run unless --execute)
  *   publication:recover --user <u> --date <d> [--execute [--reason "<text>"]]
+ *   publication:resume-outlook --user <u> --date <d> [--execute [--reason "<text>"]]
+ *                       (OUTLOOK blocked by the obsolete-schema grammar rejection; dry run by default)
+ *   outlook:trial --user <u> --date <d> [--execute]   (one Ufuk Raporu call; result reused by prepare)
  *                       (exhausted edition: dry run by default; --execute = one audited recovery)
  *   issue:preview (--issue <id> | --user <u> --date <d>) [--out <file.pdf>|-] (read-only, no Claude)
  *   delivery:send --user <username|email> --date 2026-11-24      (real send; opt-in + READY required)
@@ -205,6 +208,53 @@ export const cliCommands: Record<string, Command> = {
         { analysisId: args.analysis, titleMatch: args.match },
         args.execute === 'true',
       );
+    const outcome = !report.executed ? 'OK' : report.result?.outcome === 'VALID' ? 'OK' : 'FAILED';
+    return { outcome, mode: report.executed ? 'EXECUTE' : 'DRY_RUN', ...report };
+  },
+  // Edition blocked at OUTLOOK by the provider's grammar rejection of the obsolete outlook
+  // contract: dry run by default; --execute = one audited resume (articles reused, report only).
+  'publication:resume-outlook': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    const service = app.get(PublicationService);
+    if (args.execute !== 'true') {
+      const plan = await service.planOutlookResume(userId, date);
+      return {
+        outcome: plan.resumable ? 'OK' : 'NOT_RECOVERABLE',
+        mode: 'DRY_RUN',
+        databaseWrites: 0,
+        llmCalls: 0,
+        ...plan,
+      };
+    }
+    const result = await service.resumeOutlook(userId, date, args.reason ?? null);
+    return {
+      outcome: result.outcome,
+      mode: 'EXECUTE',
+      reason: result.reason ?? null,
+      issueId: result.issue?.id ?? null,
+      attempts: result.run?.attemptCount ?? null,
+      outlookResume: result.run?.checkpoint.outlookResume ?? null,
+      omitted: result.run?.checkpoint.omitted ?? [],
+      edition: result.issue
+        ? result.issue.content.articles.map((a) => ({
+            key: a.key,
+            paperKey: a.paperKey,
+            role: a.role,
+            analysisId: a.provenance.analysisId,
+          }))
+        : null,
+      plan: result.plan,
+    };
+  },
+  // Ufuk Raporu for an edition's written articles: dry run by default; --execute = ONE real call
+  // through the normal outlook path (a valid report is cached and reused by preparation).
+  'outlook:trial': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    const report = await app
+      .get(PublicationService)
+      .trialOutlook(userId, date, args.execute === 'true');
     const outcome = !report.executed ? 'OK' : report.result?.outcome === 'VALID' ? 'OK' : 'FAILED';
     return { outcome, mode: report.executed ? 'EXECUTE' : 'DRY_RUN', ...report };
   },

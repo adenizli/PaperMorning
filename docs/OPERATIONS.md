@@ -663,3 +663,49 @@ jq '{outcome, result}' finedex-trial.json
 ```
 
 Adım 1'de `outcome` `OK` değilse durun. Adım 2'de `result.outcome` `VALID` olmalı; `stopReason` `end_turn`, `outputTokens` 3500'ün belirgin altında olmalı.
+
+## 25. Ufuk Raporu şeması outlook-v5 (şema 4) ve OUTLOOK reddinden devam
+
+Sağlayıcı, outlook-v4 / şema 3 yanıt biçimini reddetti (HTTP 400 `invalid_request_error`: "The compiled grammar is too large…"; `REQUEST_REJECTED`, yeniden denenemez). outlook-v5 / şema 4:
+
+- **Düz sözleşme:** sağlayıcıya giden şema düzdür. Bölüm etiketli tek tip bir `claims` listesi, iz etiketli tek tip bir `opportunities` listesi ve düz dizeler içerir. Enum ve null birleşimi yoktur. Ölçüler (`outlook:trial` çıktısındaki `schema`): nesne 12→3, enum 3→0, birleşim 3→0, bayt 3429→1392.
+- **Aynı rapor, aynı denetimler:** yanıt deterministik olarak aynı `OutlookReportModel`'e dönüştürülür ve aynı denetimlerden geçer: atıf bütünlüğü, sayısal ve kapsam denetimi, çoklu çalışma sentezi. Bilinmeyen bölüm/iz veya tekrarlanan SYNTHESIS / WEEK_OVERVIEW yeniden denenebilir doğrulama hatasıdır.
+- **Tek çağrı:** rapor başına tek Claude çağrısı yapılır, model destekliyorsa `medium` çaba ile. Yazı ayarı (`low`, 6000/3500) değişmedi.
+- **Kalıcılık:** diğer HTTP 400'ler kalıcı kalır.
+
+**Önemli:** CI'daki sahte sağlayıcı grameri derlemez. Testler yalnızca düzenlemeyi kanıtlar; Anthropic'in yeni şemayı kabul ettiğini kanıtlamaz. Gerçek kabul yalnızca `outlook:trial --execute` ile görülür.
+
+**`publication:resume-outlook`:** yalnızca şu durumdaki yayımlanmamış sayı için geçerlidir:
+
+- çalıştırma `FAILED`, yeniden denenemez, `REQUEST_REJECTED`, aşama `OUTLOOK` ve hata bu gramer reddi;
+- kalan tüm makaleler yazılmış;
+- red, eski bir outlook sözleşmesi ve tam bu makale kümesi için kayıtlı;
+- daha önce bu yolla devam edilmemiş.
+
+Kuru çalıştırma varsayılandır: yazma ve Claude çağrısı yoktur. `--execute` kilitli tek bir talep yapar: deneme sayacını bir artırır (sıfırlamaz), denetimi `checkpoint.outlookResume` içine yazar ve normal hazırlığı çalıştırır. Bu hazırlık yazıları yeniden kullanır, yalnızca raporu yazar ya da önbellekten alır. Bütçe, doğrulama, kilit ve READY değişmezliği aynen geçerlidir.
+
+2026-11-29 (okur `adenizli`), onay ve deploy sonrası:
+
+```bash
+# 1. Salt okunur plan (yazma yok, Claude yok)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  | jq '{outcome, resumable, refusals, run, papers, rejected: (.rejected | {promptVersion, fingerprint: .fingerprint[0:12]}), current, articleCallsIfExecuted, outlookCallsIfExecuted, budget}'
+# Beklenen: resumable=true, articleCallsIfExecuted=0, papers=P1..P4, rejected.promptVersion=outlook-v4
+
+# 2. Gerçek sağlayıcı doğrulaması: 4 makale için TEK Ufuk Raporu çağrısı (ücretli, onaydan sonra).
+#    Önce kuru çalıştırma; ardından --execute. Geçerli rapor paylaşılan önbelleğe yazılır ve 3. adım onu yeniden kullanır.
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 \
+  | jq '{outcome, contract, papers, model, effort, maxTokens, schema, worstCaseUsd, current}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 --execute \
+  > outlook-trial-2026-11-29.json; echo "exit=$?"
+jq '{outcome, result}' outlook-trial-2026-11-29.json
+# Kabul: result.outcome=VALID, storedForReuse=true. Hata olursa result.outcome/error sağlayıcının yanıtıdır; 3. adıma geçmeyin.
+
+# 3. Denetimli devam (yalnızca 2. adım VALID ise; Claude çağrısı yok, rapor önbellekten)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  --execute --reason "2026-11-29: outlook-v4 schema rejected by provider (grammar too large)" > resume-outlook-2026-11-29.json; echo "exit=$?"
+jq '{outcome, reason, issueId, attempts, outlookResume, omitted, edition}' resume-outlook-2026-11-29.json
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+```
+
+Not: 2. adım yeni sözleşmeyle de kalıcı bir red alırsa bu red kaydedilir ve `publication:resume-outlook` reddeder. Bu durumda yeni bir sürüm gerekir; kayıtlar elle değiştirilmez.

@@ -17,6 +17,7 @@ import {
   routingHandler,
   seedAnalyzedPaper,
   taskOf,
+  outlookResponse,
 } from '../../support/publication-fixtures';
 import { createResearchApp } from '../../support/research-app';
 
@@ -349,7 +350,9 @@ describe('PublicationService (PostgreSQL)', () => {
       outcome: 'SKIPPED',
     });
 
-    fake.handler = routingHandler({ OUTLOOK: () => ({ data: cannedOutlook(['P9']) }) });
+    fake.handler = routingHandler({
+      OUTLOOK: () => ({ data: outlookResponse(cannedOutlook(['P9'])) }),
+    });
     const a = await createReader(app, 'reader_a', [
       { topicKey: 'robotics', priority: HIGH, knowledgeLevel: BEGINNER },
     ]);
@@ -365,14 +368,16 @@ describe('PublicationService (PostgreSQL)', () => {
     await seedAnalyzedPaper(app, 'robotics');
     fake.handler = routingHandler({
       OUTLOOK: () => ({
-        data: cannedOutlook(['P1'], {
-          industryOpportunities: [],
-          insufficientEvidence: {
-            academic: null,
-            industry: 'Tek ön baskı sektör pilotu için yeterli değil.',
-            synthesis: null,
-          },
-        }),
+        data: outlookResponse(
+          cannedOutlook(['P1'], {
+            industryOpportunities: [],
+            insufficientEvidence: {
+              academic: null,
+              industry: 'Tek ön baskı sektör pilotu için yeterli değil.',
+              synthesis: null,
+            },
+          }),
+        ),
       }),
     });
     const a = await createReader(app, 'reader_a', [
