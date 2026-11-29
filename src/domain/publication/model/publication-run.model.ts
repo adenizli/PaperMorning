@@ -81,6 +81,16 @@ export interface OmittedArticle {
   at: string;
 }
 
+export interface RecoveryAudit {
+  requestedAt: string;
+  /** Free-text operator reason (bounded). */
+  reason: string | null;
+  attemptCountBefore: number;
+  lastError: { kind: string | null; message: string | null };
+  /** Articles whose bounded retries were exhausted on article-local failures (to be omitted). */
+  exhausted: { analysisId: string; errorKind: string; attempts: number; fingerprint: string }[];
+}
+
 /** Persisted checkpoints: a restarted run resumes here instead of repeating paid work. */
 export interface PublicationCheckpoint {
   selection?: SelectedArticle[];
@@ -92,6 +102,11 @@ export interface PublicationCheckpoint {
    * built from the remaining articles.
    */
   omitted?: OmittedArticle[];
+  /**
+   * Audit of the single operator recovery of an exhausted edition (`publication:recover`).
+   * Present at most once; a recovered run is never recovered again.
+   */
+  recovery?: RecoveryAudit;
   /** Per analysisId; absent in checkpoints written before article-v6 (planned on resume). */
   evidence?: Record<string, EvidenceDecision>;
   /**

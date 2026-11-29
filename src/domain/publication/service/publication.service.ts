@@ -23,6 +23,8 @@ import {
   OmittedArticle,
   PublicationCheckpoint,
   PublicationRunModel,
+  PublicationRunStatus,
+  RecoveryAudit,
   PublicationStage,
   SelectedArticle,
   formatOf,
@@ -42,7 +44,45 @@ const MIN_EVIDENCE_TOKENS = 200;
 const RESEARCH_WAIT_MS = 20 * 60_000;
 const RESEARCH_POLL_MS = 2_000;
 
-export type PrepareOutcome = 'READY' | 'IN_PROGRESS' | 'FAILED' | 'SKIPPED';
+export type PrepareOutcome = 'READY' | 'IN_PROGRESS' | 'FAILED' | 'SKIPPED' | 'NOT_RECOVERABLE';
+
+/** What `publication:recover` would do (read-only), and why it would refuse. */
+export interface RecoveryPlan {
+  recoverable: boolean;
+  refusals: string[];
+  run: {
+    id: string;
+    status: string;
+    attempts: number;
+    maxAttempts: number;
+    retryable: boolean;
+    errorKind: string | null;
+    errorMessage: string | null;
+    recoveredAt: string | null;
+  } | null;
+  /** Articles that exhausted their bounded retries on article-local failures (to be omitted). */
+  exhausted: {
+    analysisId: string;
+    paperId: string;
+    role: string;
+    format: string;
+    errorKind: string;
+    attempts: number;
+    fingerprint: string;
+    error: string;
+  }[];
+  /** The recovered edition in order (the first leads); FINISHED articles are not rewritten. */
+  kept: {
+    analysisId: string;
+    paperId: string;
+    role: string;
+    format: string;
+    article: 'FINISHED' | 'TO_WRITE';
+  }[];
+  /** Claude calls an execution would make (articles still to write + the Ufuk Raporu). */
+  llmCallsIfExecuted: number;
+  budget: { remainingUsd: number; neededUsd: number } | null;
+}
 
 export interface PrepareResult {
   outcome: PrepareOutcome;
@@ -124,8 +164,233 @@ export class PublicationService {
         };
     }
 
-    const run = claim.run;
-    const lease = new RunLease(run.id, claim.claimToken, publication.leaseSeconds, this.runs);
+    return this.runClaimed(claim.run, claim.claimToken, profile, issueDate);
+  }
+
+  /**
+   * Read-only plan for recovering an exhausted, unpublished edition (`publication:recover`).
+   * Recoverable only when the run is FAILED, retryable and out of attempts under the current
+   * article version, was never recovered, and at least one selected article exhausted its own
+   * bounded retries on an article-local failure while the remaining articles still make an
+   * edition (>= 1 article, full-page lead) that today's LLM budget can finish.
+   */
+  async planRecovery(userId: string, issueDate: string): Promise<RecoveryPlan> {
+    const refuse = (reason: string, partial: Partial<RecoveryPlan> = {}): RecoveryPlan => ({
+      recoverable: false,
+      refusals: [reason],
+      run: null,
+      exhausted: [],
+      kept: [],
+      llmCallsIfExecuted: 0,
+      budget: null,
+      ...partial,
+    });
+    const issue = await this.issues.findByUserDate(userId, issueDate);
+    if (issue?.status === IssueStatus.READY) return refuse('The issue is READY (immutable)');
+    const run = await this.runs.findByUserDate(userId, issueDate);
+    if (!run) return refuse('No publication run for this reader and date');
+    const maxAttempts = this.config.publication.maxPreparationAttempts;
+    const runView = {
+      id: run.id,
+      status: run.status,
+      attempts: run.attemptCount,
+      maxAttempts,
+      retryable: run.retryable,
+      errorKind: run.errorKind,
+      errorMessage: run.errorMessage,
+      recoveredAt: run.checkpoint.recovery?.requestedAt ?? null,
+    };
+    const refusals: string[] = [];
+    if (run.status !== PublicationRunStatus.FAILED) {
+      refusals.push(`The run is ${run.status}, not FAILED (use publication:status)`);
+    }
+    if (!run.retryable) refusals.push(`Permanent failure ${run.errorKind ?? ''}`.trim());
+    if ((run.checkpoint.writerVersion ?? '') !== ARTICLE_PROMPT_VERSION) {
+      refusals.push(
+        'Attempts were used under an older article version: publication:prepare re-arms it',
+      );
+    } else if (run.attemptCount < maxAttempts) {
+      refusals.push(
+        `Attempts are not exhausted (${run.attemptCount}/${maxAttempts}): use publication:prepare (--force skips the back-off)`,
+      );
+    }
+    if (run.checkpoint.recovery) {
+      refusals.push(`Already recovered once at ${run.checkpoint.recovery.requestedAt}`);
+    }
+    if (!run.checkpoint.selection?.length) refusals.push('No selection checkpoint');
+    if (refusals.length > 0) return { ...refuse(refusals[0]), refusals, run: runView };
+
+    const profile = await this.preferences.getForUser(userId);
+    const language = profile.reader.language;
+    const checkpoint = run.checkpoint;
+    const omittedBefore = new Set((checkpoint.omitted ?? []).map((o) => o.analysisId));
+    const selection = checkpoint.selection!.filter((s) => !omittedBefore.has(s.analysisId));
+    let views: Map<string, ResearchPaperView>;
+    try {
+      views = await this.loadViews(
+        selection,
+        profile.topics.map((t) => t.topicKey),
+      );
+    } catch (error) {
+      return refuse((error as Error).message, { run: runView });
+    }
+    const finished = await this.writer.findFinished(
+      checkpoint.variantIds ?? {},
+      selection,
+      language,
+    );
+    const exhausted: RecoveryPlan['exhausted'] = [];
+    const keptItems: SelectedArticle[] = [];
+    for (const item of selection) {
+      if (finished.has(item.analysisId)) {
+        keptItems.push(item);
+        continue;
+      }
+      const failure = await this.writer.exhaustedArticleFailure(
+        views.get(item.analysisId)!,
+        language,
+        item.knowledgeLevel,
+        formatOf(item),
+        checkpoint.evidence?.[item.analysisId]?.pack ?? null,
+      );
+      if (failure) {
+        exhausted.push({
+          analysisId: item.analysisId,
+          paperId: item.paperId,
+          role: item.role,
+          format: formatOf(item),
+          errorKind: failure.errorKind ?? 'UNKNOWN',
+          attempts: failure.attemptCount,
+          fingerprint: failure.generationFingerprint,
+          error: (failure.errorMessage ?? '').slice(0, 300),
+        });
+      } else {
+        keptItems.push(item);
+      }
+    }
+    const kept = keptItems.map((item, index) => ({
+      analysisId: item.analysisId,
+      paperId: item.paperId,
+      role: index === 0 ? ('COVER' as const) : item.role,
+      format: formatOf(item),
+      article: finished.has(item.analysisId) ? ('FINISHED' as const) : ('TO_WRITE' as const),
+    }));
+    if (exhausted.length === 0) {
+      refusals.push(
+        `No selected article exhausted its retries on an article-local failure; the run's last error (${run.errorKind ?? 'unknown'}) is not recoverable by omission`,
+      );
+    }
+    if (keptItems.length === 0) refusals.push('No article would remain');
+    else if (formatOf(keptItems[0]) !== 'FULL_PAGE') {
+      refusals.push('The remaining articles have no full-page lead');
+    }
+    const toWrite = keptItems.filter((i) => !finished.has(i.analysisId));
+    const outlookUsd = await this.outlook.plannedCostUsd(
+      keptItems.map((item, index) => ({
+        paperKey: `P${index + 1}`,
+        view: views.get(item.analysisId)!,
+      })),
+      language,
+      leadLevelOf(profile),
+    );
+    const neededUsd =
+      keptItems.length === 0
+        ? 0
+        : await this.neededUsd(
+            keptItems,
+            toWrite,
+            views,
+            language,
+            leadLevelOf(profile),
+            checkpoint.evidence ?? {},
+          );
+    const { remainingUsd } = await this.llm.budgetStatus();
+    if (neededUsd > remainingUsd) {
+      refusals.push(
+        `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; the recovery may need up to ${neededUsd.toFixed(4)} USD`,
+      );
+    }
+    return {
+      recoverable: refusals.length === 0,
+      refusals,
+      run: runView,
+      exhausted,
+      kept,
+      llmCallsIfExecuted: toWrite.length + (outlookUsd > 0 ? 1 : 0),
+      budget: { remainingUsd, neededUsd },
+    };
+  }
+
+  /**
+   * Executes the plan once: a fenced claim that adds exactly one attempt (the counter goes on,
+   * e.g. 6/5) and stores the audit record, then the normal preparation, which omits the exhausted
+   * articles, reuses finished ones and writes the Ufuk Raporu for the remaining edition. Budget,
+   * validation, fencing and READY immutability are the normal ones.
+   */
+  async recover(
+    userId: string,
+    issueDate: string,
+    reason: string | null = null,
+  ): Promise<PrepareResult & { plan: RecoveryPlan }> {
+    const plan = await this.planRecovery(userId, issueDate);
+    if (!plan.recoverable || !plan.run) {
+      return {
+        outcome: 'NOT_RECOVERABLE',
+        issue: null,
+        run: null,
+        reason: plan.refusals.join('; '),
+        plan,
+      };
+    }
+    const { publication } = this.config;
+    const audit: RecoveryAudit = {
+      requestedAt: new Date().toISOString(),
+      reason: reason?.slice(0, 300) ?? null,
+      attemptCountBefore: plan.run.attempts,
+      lastError: {
+        kind: plan.run.errorKind,
+        message: plan.run.errorMessage?.slice(0, 500) ?? null,
+      },
+      exhausted: plan.exhausted.map((e) => ({
+        analysisId: e.analysisId,
+        errorKind: e.errorKind,
+        attempts: e.attempts,
+        fingerprint: e.fingerprint,
+      })),
+    };
+    const claim = await this.runs.claimRecovery(
+      plan.run.id,
+      plan.run.attempts,
+      publication.maxPreparationAttempts,
+      publication.leaseSeconds,
+      audit as unknown as Record<string, unknown>,
+    );
+    if (!claim || claim.outcome !== 'CLAIMED') {
+      return {
+        outcome: 'NOT_RECOVERABLE',
+        issue: null,
+        run: await this.runs.findById(plan.run.id),
+        reason: 'The run changed since the plan (claimed, recovered or completed meanwhile)',
+        plan,
+      };
+    }
+    this.logger.warn(
+      `Recovery of ${userId}/${issueDate} (attempt ${claim.run.attemptCount}, was ${audit.attemptCountBefore}/${publication.maxPreparationAttempts}): omitting ${audit.exhausted.map((e) => `${e.analysisId} (${e.errorKind} x${e.attempts})`).join(', ')}`,
+    );
+    const profile = await this.preferences.getForUser(userId);
+    return { ...(await this.runClaimed(claim.run, claim.claimToken, profile, issueDate)), plan };
+  }
+
+  /** The claimed run's preparation, with the shared failure handling (fencing, back-off). */
+  private async runClaimed(
+    run: PublicationRunModel,
+    claimToken: string,
+    profile: ReaderProfileModel,
+    issueDate: string,
+  ): Promise<PrepareResult> {
+    const { publication } = this.config;
+    const userId = profile.reader.userId;
+    const lease = new RunLease(run.id, claimToken, publication.leaseSeconds, this.runs);
     try {
       const issue = await this.execute(run, lease, profile, issueDate);
       return { outcome: 'READY', issue, run: await lease.complete(issue.id) };
@@ -238,7 +503,7 @@ export class PublicationService {
     // edition, its Ufuk Raporu and its layout are built from what remains.
     checkpoint.omitted ??= [];
     const omitted = new Set(checkpoint.omitted.map((o) => o.analysisId));
-    const selection: SelectedArticle[] = checkpoint.selection.filter(
+    let selection: SelectedArticle[] = checkpoint.selection.filter(
       (item) => !omitted.has(item.analysisId),
     );
     const views = await this.loadViews(selection, topicKeys);
@@ -247,6 +512,24 @@ export class PublicationService {
     // upgrade (they passed the checks of their version; the issue is not frozen yet).
     checkpoint.variantIds ??= {};
     const finished = await this.writer.findFinished(checkpoint.variantIds, selection, language);
+
+    // An article whose bounded retries were already used up (an earlier attempt) is omitted before
+    // anything else: no evidence is planned for it and no new writing attempt is started.
+    for (const item of selection) {
+      if (finished.has(item.analysisId)) continue;
+      const pack = checkpoint.evidence?.[item.analysisId]?.pack ?? null;
+      const view = views.get(item.analysisId)!;
+      const omission = await this.omissionFor(item, view, language, pack, selection, omitted);
+      if (!omission) continue;
+      omitted.add(item.analysisId);
+      checkpoint.omitted.push(omission);
+      delete checkpoint.outlook;
+      run = await lease.checkpoint(PublicationStage.WRITING, checkpoint);
+      this.logger.warn(
+        `Edition ${profile.reader.userId}/${issueDate}: article ${item.analysisId} omitted after ${omission.attempts} failed attempts (${omission.errorKind})`,
+      );
+    }
+    selection = selection.filter((item) => !omitted.has(item.analysisId));
 
     // Adaptive evidence, decided per selection and checkpointed: a resumed run writes with exactly
     // the same passages. Only articles still to be written are considered; the plan is refreshed
@@ -402,9 +685,10 @@ export class PublicationService {
 
   /**
    * Whether a failed article may be left out of the edition: only when its own bounded retries
-   * are used up on validation failures (a persistently invalid article; infrastructure errors,
-   * budget and leases never qualify), and only when the rest still makes an edition under the
-   * existing editorial rules: at least one article left, led by a FULL_PAGE article.
+   * are used up on article-local failures (ARTICLE_LOCAL_FAILURES: validation, truncation, invalid
+   * output, refusal; infrastructure errors, budget and leases never qualify), and only when the
+   * rest still makes an edition under the existing editorial rules: at least one article left,
+   * led by a FULL_PAGE article.
    */
   private async omissionFor(
     item: SelectedArticle,
@@ -414,7 +698,7 @@ export class PublicationService {
     selection: SelectedArticle[],
     omitted: Set<string>,
   ): Promise<OmittedArticle | null> {
-    const exhausted = await this.writer.exhaustedValidationFailure(
+    const exhausted = await this.writer.exhaustedArticleFailure(
       view,
       language,
       item.knowledgeLevel,

@@ -601,3 +601,33 @@ Geri alma: önceki SHA'ya dönmek yeterlidir (§20). Yeni tablolar eski kodla ok
 ```
 
 Seçim checkpoint'te korunur: 2026-11-29 sayısının seçimi değişmez. Editoryal puanlamadaki değişiklik (kanıtlanmış bulgusu olmayan öneriler ve bozuk üst veri daha düşük sıralanır) yalnızca yeni seçimleri etkiler.
+
+## 23. Deneme hakkı bitmiş sayının kurtarılması (`publication:recover`)
+
+Bir yazı kendi sınırlı deneme hakkını (3) **yazıya özgü** bir hatayla bitirdiğinde (`VALIDATION_FAILED`, `TRUNCATED`, `INVALID_OUTPUT`, `REFUSAL`) ve sayının geri kalanı kurallara uyduğunda (en az bir makale, manşet tam sayfa) o yazı sayıdan çıkarılır. Bütçe, hız sınırı, sağlayıcı kesintisi, yapılandırma, beklenmeyen hata veya kaybedilen kira hiçbir yazıyı çıkarmaz.
+
+Çalıştırma hakkı (5/5) bu kural gelmeden bittiyse `publication:prepare --force` bile çalıştırmayı alamaz. Bunun için tek seferlik, denetimli kurtarma komutu kullanılır:
+
+- **Kuru çalıştırma (varsayılan):** salt okunur. Çalıştırma durumu, deneme hakkı biten yazılar (hata türü, deneme sayısı, varyant parmak izi), kurtarılmış sayının sırası (ilk makale manşet; `FINISHED` yazılar yeniden yazılmaz), yürütülürse yapılacak Claude çağrısı sayısı ve bütçe. Veritabanına yazmaz, Claude çağırmaz.
+- **`--execute`:** yalnızca `FAILED`, yeniden denenebilir, güncel yazı sürümünde hakkı bitmiş, daha önce kurtarılmamış ve kurtarılabilir (hakkı biten yazıya özgü bir yazı + kurallara uyan kalan sayı + yeterli bütçe) bir çalıştırmada. Kilitli tek bir talep (fencing) deneme sayacını **bir artırır** (ör. 6/5; sıfırlamaz) ve denetim kaydını `checkpoint.recovery` içine yazar. Ardından normal hazırlık çalışır: biten yazılar çıkarılır, tamamlanmış yazılar kullanılır, Ufuk Raporu ve düzen kalan makalelerden kurulur. Bütçe, doğrulama ve `READY` değişmezliği aynen geçerlidir. İkinci bir kurtarma reddedilir.
+- Çıkış kodları: `READY` 0; `NOT_RECOVERABLE` 3 (bir şey yapılmadı; `refusals` nedenleri); `FAILED` 1.
+
+2026-11-29 sayısı (okur `adenizli`; deneme hakkı biten analiz `0c2379ad-ec32-4337-a812-246b9ab9d31e`, varyant `82711cb5f57e…`), onay ve deploy sonrası:
+
+```bash
+# 1. Salt okunur durum ve plan (yazma yok, Claude yok)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user adenizli --date 2026-11-29 | jq '{state, next, run}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:recover --user adenizli --date 2026-11-29 \
+  > recover-plan-2026-11-29.json; echo "exit=$?"
+jq '{outcome, recoverable, refusals, run, exhausted: [.exhausted[] | {analysisId, errorKind, attempts, fingerprint: .fingerprint[0:12]}], kept, llmCallsIfExecuted, budget}' recover-plan-2026-11-29.json
+# Beklenen: recoverable=true; exhausted[0].analysisId=0c2379ad-…, errorKind=TRUNCATED, attempts=3, fingerprint=82711cb5f57e;
+# kept: kalan makaleler (ilki COVER/FULL_PAGE, tamamlanmışlar FINISHED); llmCallsIfExecuted: yazılacaklar + Ufuk Raporu.
+
+# 2. Tek seferlik, ücretli kurtarma (yalnızca plan doğrulandıktan ve onaydan sonra)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:recover --user adenizli --date 2026-11-29 \
+  --execute --reason "2026-11-29: TRUNCATED article exhausted; operator recovery" > recover-2026-11-29.json; echo "exit=$?"
+jq '{outcome, reason, issueId, attempts, omitted, recovery, edition}' recover-2026-11-29.json
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+```
+
+Kuru çalıştırma `NOT_RECOVERABLE` derse `refusals` nedenini söyler (ör. hata yazıya özgü değil, kalan sayının tam sayfa manşeti yok, bütçe yetmiyor); bu durumda `--execute` da hiçbir şey yapmaz.

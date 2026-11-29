@@ -82,6 +82,39 @@ export class PublicationRunRepositoryService {
     return { outcome: 'BACKOFF', run };
   }
 
+  /**
+   * One audited recovery attempt for an exhausted edition (operator `publication:recover
+   * --execute`). Atomic and fenced: succeeds only while the run is still FAILED, retryable, at
+   * exactly the attempt count the plan saw, at or over the attempt limit, and never recovered
+   * before. The attempt counter is incremented (never reset) and the audit record is written to
+   * the checkpoint in the same statement; a fresh fencing token is issued.
+   */
+  async claimRecovery(
+    id: string,
+    expectedAttemptCount: number,
+    maxAttempts: number,
+    leaseSeconds: number,
+    audit: Record<string, unknown>,
+  ): Promise<PublicationRunClaim | null> {
+    const rows: { claim_token: string }[] = await this.repo.query(
+      `UPDATE publication_run
+          SET status = 'RUNNING',
+              attempt_count = attempt_count + 1,
+              lease_expires_at = now() + make_interval(secs => $4),
+              claim_token = gen_random_uuid(),
+              checkpoint = jsonb_set(coalesce(checkpoint, '{}'::jsonb), '{recovery}', $5::jsonb),
+              updated_at = now()
+        WHERE id = $1 AND status = 'FAILED' AND retryable
+          AND attempt_count = $2 AND attempt_count >= $3
+          AND NOT (coalesce(checkpoint, '{}'::jsonb) ? 'recovery')
+        RETURNING claim_token`,
+      [id, expectedAttemptCount, maxAttempts, leaseSeconds, JSON.stringify(audit)],
+    );
+    if (rows.length === 0) return null;
+    const run = toModel(await this.repo.findOneByOrFail({ id }));
+    return { outcome: 'CLAIMED', run, claimToken: rows[0].claim_token };
+  }
+
   /** Persists a checkpoint and extends the lease (heartbeat) while the claim is held. */
   async checkpoint(
     id: string,
