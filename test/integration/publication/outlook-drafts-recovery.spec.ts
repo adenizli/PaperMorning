@@ -230,6 +230,7 @@ describe('Ufuk Raporu recovery through drafts and targeted repair (PostgreSQL)',
 
     // 2. One attempt: a generation whose single failing sentence is repaired by one call.
     outlookMode = 'DRAFT';
+    const outlookBefore = calls('OUTLOOK').length; // the grammar-rejected call of the blocked run
     const trial = await cli('outlook:trial', { user: USER, date: DATE, execute: 'true' });
     expect(trial).toMatchObject({
       outcome: 'OK',
@@ -245,9 +246,11 @@ describe('Ufuk Raporu recovery through drafts and targeted repair (PostgreSQL)',
       'GENERATION',
       'REPAIR',
     ]);
-    expect([calls('OUTLOOK').length, calls('OUTLOOK_REPAIR').length]).toEqual([1, 1]);
+    expect([calls('OUTLOOK').length - outlookBefore, calls('OUTLOOK_REPAIR').length]).toEqual([
+      1, 1,
+    ]);
     // The generation prompt carried the last recorded rejection as feedback.
-    expect(promptOf(calls('OUTLOOK')[0])).toContain('[STUDY_SCOPE]');
+    expect(promptOf(calls('OUTLOOK').at(-1)!)).toContain('[STUDY_SCOPE]');
 
     // 3. Inspect the drafts before consuming the audited resume.
     const after = await cli('outlook:drafts', { user: USER, date: DATE });
