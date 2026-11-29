@@ -4,13 +4,15 @@ import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import { AppConfig } from '../../../config/app.config';
 import { fingerprint } from '../../../common/text/fingerprint';
 import {
+  explicitNegativesOf,
   findAbsenceInferences,
-  findStudyScopeAbsenceClaims,
+  licensedByExplicitNegative,
+  splitSentences,
+  studyScopeViolations,
 } from '../../../common/text/evidence-grounding';
 import {
   describeUnsupportedClaims,
   findUnsupportedNumericClaims,
-  textFields,
 } from '../../../common/text/numeric-claims';
 import { LlmService } from '../../../service/llm/llm.service';
 import { LlmTask } from '../../../service/llm/llm.types';
@@ -35,6 +37,7 @@ import {
   MAX_OUTLOOK_ATTEMPTS,
 } from '../repository/outlook-generation-repository.service';
 import { PublicationError } from './publication-error';
+import { FEEDBACK_WORST_CASE, feedbackSection, issuesFromFailure } from './validation-feedback';
 
 /**
  * outlook-v2 (2026-11-27): separate single-study / cross-study instructions, evidence-grounding
@@ -68,6 +71,27 @@ export const OBSOLETE_OUTLOOK_CONTRACTS: readonly {
 /** The provider's rejection of a response schema whose grammar is too large. */
 export const GRAMMAR_TOO_LARGE = /compiled grammar is too large/i;
 export const OUTLOOK_EFFORT = 'medium' as const;
+/**
+ * Validation contract of the report (independent of prompt and provider schema):
+ * - (none) until 2026-11-29: grounding against the pooled sources of all papers;
+ * - citation-1: citation-aware grounding (each claim against the papers it cites; see
+ *   checkCitedGrounding). Part of the current fingerprint only, so the fingerprints of earlier
+ *   contracts (and the obsolete-v4 rejection lookup) are unchanged.
+ */
+export const OUTLOOK_VALIDATION_VERSION = 'citation-1';
+/** The outlook-v5 contract before citation-aware grounding (its failures feed retry feedback). */
+export const POOLED_VALIDATION_CONTRACT = { promptVersion: 'outlook-v5', schemaVersion: 4 };
+
+export interface OutlookContract {
+  promptVersion: string;
+  schemaVersion: number;
+  validationVersion?: string;
+}
+const CURRENT_CONTRACT: OutlookContract = {
+  promptVersion: OUTLOOK_PROMPT_VERSION,
+  schemaVersion: OUTLOOK_SCHEMA_VERSION,
+  validationVersion: OUTLOOK_VALIDATION_VERSION,
+};
 const DIRECTION_KINDS: DirectionKind[] = ['OBSERVATION', 'HYPOTHESIS', 'PREDICTION'];
 const STRENGTHS: EvidenceStrength[] = ['STRONG', 'MODERATE', 'LIMITED'];
 export const OUTLOOK_TITLE = 'Ufuk Raporu — Araştırma ve Uygulama Fırsatları';
@@ -276,8 +300,9 @@ export class OutlookService {
     papers: OutlookPaper[],
     language: string,
     level: KnowledgeLevel,
-    contract = { promptVersion: OUTLOOK_PROMPT_VERSION, schemaVersion: OUTLOOK_SCHEMA_VERSION },
+    contract: OutlookContract = CURRENT_CONTRACT,
   ): string {
+    // `validation` is absent (undefined, dropped) for earlier contracts: their fingerprints stay.
     return fingerprint({
       papers: papers.map((p) => `${p.paperKey}:${p.view.analysisFingerprint}`),
       language,
@@ -285,7 +310,30 @@ export class OutlookService {
       model: this.llm.modelFor(LlmTask.OUTLOOK),
       promptVersion: contract.promptVersion,
       schemaVersion: contract.schemaVersion,
+      validation: contract.validationVersion,
     });
+  }
+
+  /**
+   * Bounded, sanitized correction guidance for the next attempt (the same mechanism as article
+   * writing): from this fingerprint's last validation failure, else from the same papers'
+   * failure under the pooled-grounding outlook-v5 contract. Never a source, never relaxing a
+   * rule, not part of the fingerprint; null when there is nothing to learn from.
+   */
+  async retryFeedback(
+    papers: OutlookPaper[],
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<string | null> {
+    for (const contract of [CURRENT_CONTRACT, POOLED_VALIDATION_CONTRACT]) {
+      const record = await this.generations.findByFingerprint(
+        this.fingerprintFor(papers, language, level, contract),
+      );
+      if (record?.status === GenerationStatus.FAILED && record.errorKind === 'VALIDATION_FAILED') {
+        return feedbackSection(issuesFromFailure(record.errorKind, record.errorMessage), false);
+      }
+    }
+    return null;
   }
 
   /**
@@ -330,8 +378,8 @@ export class OutlookService {
   }
 
   /** The exact provider request for these papers (request configuration and reservation). */
-  requestFor(papers: OutlookPaper[], level: KnowledgeLevel) {
-    return outlookRequest(papers, level, this.llm.supportsEffort(LlmTask.OUTLOOK));
+  requestFor(papers: OutlookPaper[], level: KnowledgeLevel, feedback: string | null = null) {
+    return outlookRequest(papers, level, this.llm.supportsEffort(LlmTask.OUTLOOK), feedback);
   }
 
   /** The claim outlives the longest bounded Claude call, so a healthy writer keeps it. */
@@ -353,7 +401,8 @@ export class OutlookService {
     const fp = this.fingerprintFor(papers, language, level);
     const stored = await this.generations.findByFingerprint(fp);
     if (stored?.status === GenerationStatus.COMPLETED) return 0;
-    return this.llm.worstCaseCostUsd(this.requestFor(papers, level));
+    // Reserve for a full-size retry feedback section too (as article writing does).
+    return this.llm.worstCaseCostUsd(this.requestFor(papers, level, FEEDBACK_WORST_CASE));
   }
 
   async getOrCreate(
@@ -368,6 +417,8 @@ export class OutlookService {
 
     const stored = await this.generations.findByFingerprint(fp);
     if (stored?.status === GenerationStatus.COMPLETED) return reportOf(stored, fp);
+    // Read before claiming (a claim clears the row's error).
+    const feedback = await this.retryFeedback(papers, language, level);
     // Reports frozen into issues before outlook_generation existed.
     const legacy = await this.issues.findOutlookByFingerprint(fp);
     if (legacy) return legacy;
@@ -389,7 +440,7 @@ export class OutlookService {
 
     let report: OutlookReportModel;
     try {
-      const result = await this.llm.generateJson(this.requestFor(papers, level));
+      const result = await this.llm.generateJson(this.requestFor(papers, level, feedback));
       report = parseOutlookResponse(result.data, papers, { fingerprint: fp, model: result.model });
     } catch (error) {
       const failure = PublicationError.from(error);
@@ -449,7 +500,13 @@ export class OutlookService {
 }
 
 /** Never hand out a report stored under a different fingerprint. */
-function outlookRequest(papers: OutlookPaper[], level: KnowledgeLevel, effort: boolean) {
+function outlookRequest(
+  papers: OutlookPaper[],
+  level: KnowledgeLevel,
+  effort: boolean,
+  feedback: string | null,
+) {
+  const prompt = buildOutlookPrompt(papers, level);
   return {
     task: LlmTask.OUTLOOK,
     system: OUTLOOK_SYSTEM_PROMPT,
@@ -457,7 +514,7 @@ function outlookRequest(papers: OutlookPaper[], level: KnowledgeLevel, effort: b
     maxTokens: 10_000,
     // Cross-study synthesis needs some reasoning; article writing keeps its own `low` setting.
     ...(effort ? { effort: OUTLOOK_EFFORT } : {}),
-    prompt: buildOutlookPrompt(papers, level),
+    prompt: feedback ? `${prompt}\n\n${feedback}` : prompt,
   };
 }
 
@@ -772,59 +829,172 @@ export function validateOutlook(
   };
   if (report.evidence.length === 0) fail('evidence must cite at least one source-backed finding');
 
-  const source = papers
-    .map((p) => `${p.view.title}\n${p.view.abstract ?? ''}\n${JSON.stringify(p.view.analysis)}`)
-    .join('\n');
-  // Citation keys ("P1") and metadata are not claims; the Turkish report is compared by value.
-  const generated = textFields(
-    report,
-    new Set(['paperKeys', 'fingerprint', 'model', 'promptVersion', 'mode']),
-  );
-  const unsupported = findUnsupportedNumericClaims(generated, source, 'tr');
-  if (unsupported.length > 0)
-    fail(`numbers not present in the analyses: ${describeUnsupportedClaims(unsupported)}`);
-  // Statements about unreported cases: the abstract is the authority for abstract-only analyses.
-  const statementSource = papers
-    .map((p) =>
-      p.view.coverage === ContentCoverage.ABSTRACT_ONLY
-        ? `${p.view.title}\n${p.view.abstract ?? ''}`
-        : `${p.view.title}\n${p.view.abstract ?? ''}\n${JSON.stringify(p.view.analysis)}`,
-    )
-    .join('\n');
-  const absence = findAbsenceInferences(outlookTexts(report), statementSource);
-  if (absence.length > 0) {
-    fail(
-      `conclusion drawn from data the sources do not report (${absence[0].partition} reported): "${absence[0].sentence.slice(0, 200)}"`,
-    );
-  }
-  if (papers.some((p) => p.view.coverage === ContentCoverage.ABSTRACT_ONLY)) {
-    // Only an explicit negative in these abstracts can license a study-scope negative.
-    const [overreach] = findStudyScopeAbsenceClaims(outlookTexts(report), {
-      evidence: statementSource,
-    });
-    if (overreach) {
-      fail(
-        `absence in an abstract stated as absence in the study (write "özette ..."): "${overreach.slice(0, 200)}"`,
-      );
-    }
-  }
+  checkCitedGrounding(report, papers, fail);
   return report;
 }
 
-function outlookTexts(report: OutlookReportModel): string[] {
+/** A unit of report text (with field paths) and the papers it cites (null: no citations). */
+interface OutlookUnit {
+  field: string;
+  texts: { field: string; text: string }[];
+  paperKeys: string[] | null;
+}
+
+function outlookUnits(report: OutlookReportModel): OutlookUnit[] {
+  const unit = (
+    field: string,
+    texts: Record<string, string | string[]>,
+    paperKeys: string[] | null,
+  ) => ({
+    field,
+    paperKeys,
+    texts: Object.entries(texts).flatMap(([name, value]) =>
+      (Array.isArray(value) ? value : [value]).map((text, i) => ({
+        field: Array.isArray(value) ? `${field}.${name}[${i}]` : `${field}.${name}`,
+        text,
+      })),
+    ),
+  });
+  const claims = (field: string, list: OutlookClaim[] | undefined): OutlookUnit[] =>
+    (list ?? []).map((c, i) => unit(`${field}[${i}]`, { statement: c.statement }, c.paperKeys));
+  const gaps = report.insufficientEvidence;
   return [
-    report.synthesis.statement,
-    ...(report.emergingDirections ?? []).map((c) => c.statement),
-    report.weekOverview?.statement ?? '',
-    ...report.evidence.map((c) => c.statement),
-    ...report.inferences.map((c) => c.statement),
-    ...(report.contrasts ?? []).map((c) => c.statement),
-    ...report.academicOpportunities.flatMap((o) => [o.question, o.hypothesis, o.risks]),
-    ...report.industryOpportunities.flatMap((o) => [o.idea, o.need, o.pilot]),
-    report.development.direction,
-    ...report.development.uncertainties,
-    report.teaser,
+    unit('synthesis', { statement: report.synthesis.statement }, report.synthesis.paperKeys),
+    ...claims('weekOverview', report.weekOverview ? [report.weekOverview] : []).map((u) => ({
+      ...u,
+      texts: u.texts.map((t) => ({
+        ...t,
+        field: t.field.replace('weekOverview[0]', 'weekOverview'),
+      })),
+    })),
+    ...claims('evidence', report.evidence),
+    ...claims('inferences', report.inferences),
+    ...claims('contrasts', report.contrasts),
+    ...claims('emergingDirections', report.emergingDirections),
+    ...report.academicOpportunities.map((o, i) =>
+      unit(
+        `academicOpportunities[${i}]`,
+        {
+          question: o.question,
+          hypothesis: o.hypothesis,
+          firstExperiment: o.firstExperiment,
+          risks: o.risks,
+          metrics: o.metrics,
+        },
+        o.paperKeys,
+      ),
+    ),
+    ...report.industryOpportunities.map((o, i) =>
+      unit(
+        `industryOpportunities[${i}]`,
+        { idea: o.idea, need: o.need, pilot: o.pilot, metrics: o.metrics, barriers: o.barriers },
+        o.paperKeys,
+      ),
+    ),
+    unit('development', { ...report.development }, null),
+    unit('nextStep', { ...report.nextStep }, null),
+    unit('teaser', { text: report.teaser }, null),
+    unit(
+      'insufficientEvidence',
+      Object.fromEntries(
+        Object.entries(gaps).filter((e): e is [string, string] => typeof e[1] === 'string'),
+      ),
+      null,
+    ),
   ];
+}
+
+/** Paper identifiers written in a sentence ("P2 yazarları", "P1'in özeti"). */
+const PAPER_MENTION = /(?<![\p{L}\d])P(\d{1,3})(?!\d)/gu;
+/** The same inside lower-cased segments ("p2 deneysel bulgu içermiyor"). */
+const PAPER_MENTION_LOWER = /(?<![\p{L}\d])p(\d{1,3})(?!\d)/gu;
+
+/**
+ * Citation-aware grounding (validation contract citation-1). Each paper keeps its own evidence
+ * and coverage; nothing is pooled before deciding what a paper states.
+ * - A sentence is checked against the papers its unit cites. Paper identifiers written in the
+ *   sentence must be among those citations and only narrow them ("P2 yazarları ..." in a claim
+ *   citing P1 and P2 is checked against P2 alone); they never add a paper.
+ * - Numbers must appear in the cited (or named) papers' own sources.
+ * - Unreported-case conclusions are checked against each cited paper separately.
+ * - A study-scope negative about an abstract-only paper needs that paper's OWN explicit
+ *   negative; with several target papers, every one of them must state it. Text without
+ *   citations (development, next step, teaser, gaps) gets no licence: an ambiguous claim is
+ *   never attributed by guessing. Numbers there may come from any paper of the issue.
+ */
+function checkCitedGrounding(
+  report: OutlookReportModel,
+  papers: OutlookPaper[],
+  fail: (message: string) => never,
+): void {
+  const sources = new Map(
+    papers.map((p) => {
+      const numbers = `${p.view.title}\n${p.view.abstract ?? ''}\n${JSON.stringify(p.view.analysis)}`;
+      const abstractOnly = p.view.coverage === ContentCoverage.ABSTRACT_ONLY;
+      const statements = abstractOnly ? `${p.view.title}\n${p.view.abstract ?? ''}` : numbers;
+      return [
+        p.paperKey,
+        { numbers, statements, abstractOnly, negatives: explicitNegativesOf(statements) },
+      ];
+    }),
+  );
+  const allKeys = papers.map((p) => p.paperKey);
+  const allNumbers = [...sources.values()].map((s) => s.numbers).join('\n');
+  const unsupported: ReturnType<typeof findUnsupportedNumericClaims> = [];
+  for (const unit of outlookUnits(report)) {
+    for (const { field, text } of unit.texts) {
+      for (const sentence of splitSentences(text)) {
+        const named = [...new Set([...sentence.matchAll(PAPER_MENTION)].map((m) => `P${m[1]}`))];
+        const unknown = named.filter((k) => !sources.has(k));
+        if (unknown.length > 0) fail(`${unit.field} names unknown papers ${unknown.join(', ')}`);
+        if (unit.paperKeys) {
+          const uncited = named.filter((k) => !unit.paperKeys!.includes(k));
+          if (uncited.length > 0) {
+            fail(
+              `${unit.field} names ${uncited.join(', ')} but cites ${unit.paperKeys.join(', ')}`,
+            );
+          }
+        }
+        const targets = unit.paperKeys ? (named.length > 0 ? named : unit.paperKeys) : null;
+        unsupported.push(
+          ...findUnsupportedNumericClaims(
+            [{ field, text: sentence }],
+            targets ? targets.map((k) => sources.get(k)!.numbers).join('\n') : allNumbers,
+            'tr',
+          ),
+        );
+        for (const key of targets ?? allKeys) {
+          const [absence] = findAbsenceInferences([sentence], sources.get(key)!.statements);
+          if (absence) {
+            fail(
+              `conclusion drawn from data the sources do not report (${absence.partition} reported): "${absence.sentence.slice(0, 200)}"`,
+            );
+          }
+        }
+        if (!(targets ?? allKeys).some((k) => sources.get(k)!.abstractOnly)) continue;
+        const [overreach] = studyScopeViolations([sentence], {
+          licensed: (segment) => {
+            if (targets === null) return false; // unattributed: never licensed by guessing
+            // A paper named inside the negated statement itself is what it is about.
+            const local = [...segment.matchAll(PAPER_MENTION_LOWER)].map((m) => `P${m[1]}`);
+            return (local.length > 0 ? local : targets).every((k) => {
+              const source = sources.get(k);
+              if (!source || !targets.includes(k)) return false;
+              return !source.abstractOnly || licensedByExplicitNegative(segment, source.negatives);
+            });
+          },
+        });
+        if (overreach) {
+          fail(
+            `absence in an abstract stated as absence in the study (write "özette ..."): "${overreach.sentence.slice(0, 200)}"`,
+          );
+        }
+      }
+    }
+  }
+  if (unsupported.length > 0) {
+    fail(`numbers not present in the analyses: ${describeUnsupportedClaims(unsupported)}`);
+  }
 }
 
 /**

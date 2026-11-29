@@ -43,7 +43,7 @@ export function issuesFromFailure(
   errorMessage: string | null | undefined,
 ): ValidationIssue[] {
   if (errorKind !== 'VALIDATION_FAILED' || !errorMessage) return [];
-  const message = errorMessage.replace(/^Article output invalid:\s*/, '');
+  const message = errorMessage.replace(/^(?:Article|Outlook) output invalid:\s*/, '');
   const quote = (m: string) => {
     const q = QUOTED.exec(m)?.[1];
     return q ? sanitizeQuote(q) : null;

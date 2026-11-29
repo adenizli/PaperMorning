@@ -329,7 +329,10 @@ const STUDY_ACTIVITY_NEGATED = new RegExp(
   `(?<![${TR_LETTER}])(?:${stems(ACTIVITY_STEMS)})${NEGATED}`,
 );
 const SUBJECT_NEGATED = new RegExp(`(?<![${TR_LETTER}])(?:${stems(SUBJECT_STEMS)})${NEGATED}`);
-const STUDY_SUBJECT = new RegExp(`(?<![${TR_LETTER}])(?:çalışma|makale|araştırma|yazar)`);
+/** The study as subject: "çalışma", "makale", "yazarlar", or a paper key ("P2") in a report. */
+const STUDY_SUBJECT = new RegExp(
+  `(?<![${TR_LETTER}])(?:çalışma|makale|araştırma|yazar)|(?<![${TR_LETTER}\\d])p\\d{1,3}(?!\\d)`,
+);
 /** "Çalışma deneysel değil", "makale ampirik bir çalışma değil": the study's nature, negated. */
 const NON_EMPIRICAL_NATURE = new RegExp(
   `(?<![${TR_LETTER}])(?:deneysel|ampirik|empirik)\\s+(?:bir\\s+)?(?:(?:çalışma|araştırma|makale)\\s+)?değil`,
@@ -372,24 +375,71 @@ export function findStudyScopeAbsenceClaims(
   generated: string[],
   options: ScopeCheckOptions = {},
 ): string[] {
-  const negatives = options.evidence ? explicitNegatives(options.evidence) : null;
-  const claims: string[] = [];
+  const negatives = options.evidence ? explicitNegativesOf(options.evidence) : null;
+  const violations = studyScopeViolations(generated, {
+    excerpts: options.excerpts,
+    licensed: (segment) => negatives !== null && licensedByExplicitNegative(segment, negatives),
+  });
+  return [...new Set(violations.map((v) => v.sentence))];
+}
+
+/** List separators that end one negated statement and start the next within a clause. */
+const SEGMENT_SEPARATOR = /,|;|\s(?:ve|veya|ya da)\s/g;
+
+/**
+ * Each study-scope negation of a clause with the words that belong to it: from the previous list
+ * separator to the end of the negated verb ("..., deneysel bulgu içermediğini ve ..." yields
+ * "deneysel bulgu içermediği"). A compound sentence is judged negation by negation, so a
+ * supported statement never licenses its unsupported neighbour.
+ */
+function negationSegments(clause: string, studySubject: boolean): string[] {
+  const patterns = [
+    STUDY_ACTIVITY_NEGATED,
+    ...(studySubject ? [SUBJECT_NEGATED, NON_EMPIRICAL_NATURE] : []),
+  ];
+  const segments: string[] = [];
+  for (const pattern of patterns) {
+    for (const match of clause.matchAll(new RegExp(pattern.source, 'g'))) {
+      const before = clause.slice(0, match.index);
+      let start = 0;
+      for (const separator of before.matchAll(SEGMENT_SEPARATOR)) {
+        start = separator.index + separator[0].length;
+      }
+      segments.push(clause.slice(start, match.index + match[0].length).trim());
+    }
+  }
+  return segments;
+}
+
+export interface StudyScopeViolation {
+  sentence: string;
+  /** The negated statement that no evidence licensed. */
+  segment: string;
+}
+
+/**
+ * Study-scope negations (see above) that are neither scoped to what was read nor licensed by the
+ * caller. `licensed` decides with the evidence that applies to the text being checked: callers
+ * with several sources (the Ufuk Raporu) pass the cited paper's own evidence, never a pool.
+ */
+export function studyScopeViolations(
+  generated: string[],
+  options: { excerpts?: boolean; licensed: (segment: string) => boolean },
+): StudyScopeViolation[] {
+  const violations: StudyScopeViolation[] = [];
   for (const text of generated) {
     for (const sentence of splitSentences(text)) {
       const s = sentence.toLocaleLowerCase('tr');
       const studySubject = STUDY_SUBJECT.test(s);
-      const offending = splitClauses(s).some((clause) => {
-        if (isScoped(clause, options)) return false;
-        const claim =
-          STUDY_ACTIVITY_NEGATED.test(clause) ||
-          (SUBJECT_NEGATED.test(clause) && studySubject) ||
-          (NON_EMPIRICAL_NATURE.test(clause) && studySubject);
-        return claim && !(negatives && licensedByExplicitNegative(clause, negatives));
-      });
-      if (offending) claims.push(sentence);
+      for (const clause of splitClauses(s)) {
+        if (isScoped(clause, options)) continue;
+        for (const segment of negationSegments(clause, studySubject)) {
+          if (!options.licensed(segment)) violations.push({ sentence, segment });
+        }
+      }
     }
   }
-  return claims;
+  return violations;
 }
 
 /**
@@ -464,12 +514,13 @@ const SOURCE_UNTESTED = new RegExp(
   ].join('|'),
 );
 
-interface ExplicitNegatives {
+export interface ExplicitNegatives {
   nonEmpiricalWork: boolean;
   untested: string[];
 }
 
-function explicitNegatives(evidence: string): ExplicitNegatives {
+/** The explicit negatives ONE source states (never pool several sources before calling this). */
+export function explicitNegativesOf(evidence: string): ExplicitNegatives {
   const lower = evidence.toLocaleLowerCase('tr');
   return {
     nonEmpiricalWork: SOURCE_NON_EMPIRICAL.test(lower) && !SOURCE_EMPIRICAL_WORK.test(lower),
@@ -477,7 +528,7 @@ function explicitNegatives(evidence: string): ExplicitNegatives {
   };
 }
 
-function licensedByExplicitNegative(clause: string, negatives: ExplicitNegatives): boolean {
+export function licensedByExplicitNegative(clause: string, negatives: ExplicitNegatives): boolean {
   // The work itself says it has no empirical part: that licenses only claims about the WORK's
   // empirical basis ("ampirik bulgu yok", "çalışma deneysel değil"), never a claim that some
   // specific thing was not tested.

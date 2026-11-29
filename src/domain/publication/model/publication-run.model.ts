@@ -116,7 +116,7 @@ export interface PublicationCheckpoint {
     reason: string | null;
     attemptCountBefore: number;
     rejected: { promptVersion: string; fingerprint: string; errorMessage: string };
-    contract: { promptVersion: string; schemaVersion: number };
+    contract: { promptVersion: string; schemaVersion: number; validationVersion?: string };
   };
   /** Per analysisId; absent in checkpoints written before article-v6 (planned on resume). */
   evidence?: Record<string, EvidenceDecision>;
