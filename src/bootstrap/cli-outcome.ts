@@ -5,7 +5,7 @@
  *   0   done: READY, SENT, ALREADY_SENT, OK
  *   1   failed: FAILED, UNKNOWN (ambiguous delivery, operator must resolve), ERROR
  *   2   usage error (bad or missing arguments)
- *   3   nothing done by design: SKIPPED, NOT_OPTED_IN, NOT_READY, DISABLED
+ *   3   nothing done by design: SKIPPED, NOT_OPTED_IN, NOT_READY, DISABLED, NOT_RECOVERABLE
  *   75  temporary: IN_PROGRESS (retry later; EX_TEMPFAIL)
  *
  * Read-only commands (status, plans, usage) exit 0 whenever they could answer; the state they
@@ -26,6 +26,7 @@ const BY_OUTCOME: Record<string, number> = {
   NOT_OPTED_IN: EXIT.NOTHING_DONE,
   NOT_READY: EXIT.NOTHING_DONE,
   DISABLED: EXIT.NOTHING_DONE,
+  NOT_RECOVERABLE: EXIT.NOTHING_DONE,
   IN_PROGRESS: EXIT.TEMPORARY,
 };
 

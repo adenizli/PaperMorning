@@ -56,6 +56,20 @@ import {
  * (schema 4). The evidence fingerprint is part of the article fingerprint.
  */
 export const ARTICLE_PROMPT_VERSION = 'article-v6';
+
+/**
+ * Failures caused by one article's own generation: its output failed the checks
+ * (VALIDATION_FAILED), was cut at its token limit (TRUNCATED), was not JSON (INVALID_OUTPUT) or
+ * was refused (REFUSAL). Exhausting retries on these may omit that article. Budget, rate limits,
+ * provider outages, configuration, unexpected errors and lost claims are shared failures and
+ * never omit anything.
+ */
+export const ARTICLE_LOCAL_FAILURES: ReadonlySet<string> = new Set([
+  'VALIDATION_FAILED',
+  'TRUNCATED',
+  'INVALID_OUTPUT',
+  'REFUSAL',
+]);
 export const ARTICLE_SCHEMA_VERSION = 4;
 
 /** Per-format editorial budget. Upper word bounds reject runaway text; nothing is padded. */
@@ -422,10 +436,11 @@ export class ArticleWritingService {
   }
 
   /**
-   * The article's current variant when its bounded retries are used up on validation failures
-   * (FAILED, VALIDATION_FAILED, attempts >= MAX_VARIANT_ATTEMPTS); otherwise null.
+   * The article's current variant when its bounded retries are used up on failures of THIS
+   * article's generation (ARTICLE_LOCAL_FAILURES, attempts >= MAX_VARIANT_ATTEMPTS); otherwise
+   * null. Shared infrastructure, budget and lease failures never qualify.
    */
-  async exhaustedValidationFailure(
+  async exhaustedArticleFailure(
     view: ResearchPaperView,
     language: string,
     level: KnowledgeLevel,
@@ -436,7 +451,7 @@ export class ArticleWritingService {
       this.fingerprintFor(view, language, level, format, evidence),
     );
     return variant?.status === GenerationStatus.FAILED &&
-      variant.errorKind === 'VALIDATION_FAILED' &&
+      ARTICLE_LOCAL_FAILURES.has(variant.errorKind ?? '') &&
       variant.attemptCount >= MAX_VARIANT_ATTEMPTS
       ? variant
       : null;

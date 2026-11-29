@@ -44,6 +44,8 @@ import { runPdfSmoke } from './pdf-smoke';
  *   llm:usage [--date 2026-11-24]
  *   publication:prepare --user <username|email> --date 2026-11-24 [--force]  (--force: skip retry back-off only)
  *   publication:status --user <username|email> --date 2026-11-24          (read-only)
+ *   publication:recover --user <u> --date <d> [--execute [--reason "<text>"]]
+ *                       (exhausted edition: dry run by default; --execute = one audited recovery)
  *   issue:preview (--issue <id> | --user <u> --date <d>) [--out <file.pdf>|-] (read-only, no Claude)
  *   delivery:send --user <username|email> --date 2026-11-24      (real send; opt-in + READY required)
  *   delivery:resolve --delivery <id> --as SENT|RETRY             (operator decision for UNKNOWN)
@@ -144,6 +146,43 @@ export const cliCommands: Record<string, Command> = {
             nextAttemptAt: iso(run.nextAttemptAt),
           }
         : null,
+    };
+  },
+  // Exhausted, unpublished edition: dry run by default (read-only); --execute runs the single
+  // audited recovery (one more fenced attempt that omits exhausted articles).
+  'publication:recover': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    const service = app.get(PublicationService);
+    if (args.execute !== 'true') {
+      const plan = await service.planRecovery(userId, date);
+      return {
+        outcome: plan.recoverable ? 'OK' : 'NOT_RECOVERABLE',
+        mode: 'DRY_RUN',
+        databaseWrites: 0,
+        llmCalls: 0,
+        ...plan,
+      };
+    }
+    const result = await service.recover(userId, date, args.reason ?? null);
+    return {
+      outcome: result.outcome,
+      mode: 'EXECUTE',
+      reason: result.reason ?? null,
+      issueId: result.issue?.id ?? null,
+      attempts: result.run?.attemptCount ?? null,
+      omitted: result.run?.checkpoint.omitted ?? [],
+      recovery: result.run?.checkpoint.recovery ?? null,
+      edition: result.issue
+        ? result.issue.content.articles.map((a) => ({
+            key: a.key,
+            paperKey: a.paperKey,
+            role: a.role,
+            format: a.format ?? null,
+            analysisId: a.provenance.analysisId,
+          }))
+        : null,
+      plan: result.plan,
     };
   },
   'publication:status': async (app, args) => {
