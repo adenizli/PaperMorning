@@ -6,10 +6,12 @@ import { ArticleVariantEntity } from './entity/article-variant.entity';
 import { EmailDeliveryEntity } from './entity/email-delivery.entity';
 import { FeedbackEntity } from './entity/feedback.entity';
 import { IssueEntity } from './entity/issue.entity';
+import { OutlookDraftEntity } from './entity/outlook-draft.entity';
 import { OutlookGenerationEntity } from './entity/outlook-generation.entity';
 import { PublicationRunEntity } from './entity/publication-run.entity';
 import { FeedbackRepositoryService } from './feedback-repository.service';
 import { IssueRepositoryService } from './issue-repository.service';
+import { OutlookDraftRepositoryService } from './outlook-draft-repository.service';
 import { OutlookGenerationRepositoryService } from './outlook-generation-repository.service';
 import { PublicationRunRepositoryService } from './publication-run-repository.service';
 
@@ -20,6 +22,7 @@ const repositories = [
   EmailDeliveryRepositoryService,
   FeedbackRepositoryService,
   OutlookGenerationRepositoryService,
+  OutlookDraftRepositoryService,
 ];
 
 /** Publication-owned persistence; not exported outside PublicationModule. */
@@ -32,6 +35,7 @@ const repositories = [
       EmailDeliveryEntity,
       FeedbackEntity,
       OutlookGenerationEntity,
+      OutlookDraftEntity,
     ]),
   ],
   providers: repositories,

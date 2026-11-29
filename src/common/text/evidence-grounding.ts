@@ -329,6 +329,27 @@ const STUDY_ACTIVITY_NEGATED = new RegExp(
   `(?<![${TR_LETTER}])(?:${stems(ACTIVITY_STEMS)})${NEGATED}`,
 );
 const SUBJECT_NEGATED = new RegExp(`(?<![${TR_LETTER}])(?:${stems(SUBJECT_STEMS)})${NEGATED}`);
+/**
+ * A negated verb in a CONDITION, not a statement about the study: "doğrulanmadıkça" (unless /
+ * as long as not), "test edilmediyse", "sınanmamışsa", "incelenmiyorsa" (if not),
+ * "doğrulanmadığında" (when not), "doğrulanmadığı sürece / takdirde / durumda" (provided not).
+ * "Okyanus koşullarının gerçekçiliği doğrulanmadıkça saha güveni sınırlı" makes no claim about
+ * what the study did. Factual forms are NOT conditions and stay checked: "doğrulanmadı",
+ * "doğrulanmamış", "doğrulanmadığı için" (because), "doğrulanmadığı halde" (although),
+ * "doğrulanmadığını belirtiyor", "doğrulanmadıkları". Tested from the negation's start.
+ */
+const CONDITIONAL_NEGATION = new RegExp(
+  `^(?:${stems(ACTIVITY_STEMS)}|${stems(SUBJECT_STEMS)})(?:` +
+    [
+      'm[ae]d[ıi]k[çc][ae]',
+      'm[ae]d[ıi]ys[ae]',
+      'm[ae]m[ıi]şs[ae]',
+      'm[ıiuü]yors[ae]',
+      'm[ae]d[ıi](?:ğ[ıi]|kl[ae]r[ıi])nd[ae]',
+      `m[ae]d[ıi](?:ğ[ıi]|kl[ae]r[ıi]|ğ[ıi]m[ıi]z)\\s+(?:sürece|müddetçe|takdirde|durumda|durumlarda|koşuluyla|şartıyla)`,
+    ].join('|') +
+    `)(?![${TR_LETTER}])`,
+);
 /** The study as subject: "çalışma", "makale", "yazarlar", or a paper key ("P2") in a report. */
 const STUDY_SUBJECT = new RegExp(
   `(?<![${TR_LETTER}])(?:çalışma|makale|araştırma|yazar)|(?<![${TR_LETTER}\\d])p\\d{1,3}(?!\\d)`,
@@ -400,6 +421,8 @@ function negationSegments(clause: string, studySubject: boolean): string[] {
   const segments: string[] = [];
   for (const pattern of patterns) {
     for (const match of clause.matchAll(new RegExp(pattern.source, 'g'))) {
+      if (pattern !== NON_EMPIRICAL_NATURE && CONDITIONAL_NEGATION.test(clause.slice(match.index)))
+        continue; // a condition ("doğrulanmadıkça"), not a negative about the study
       const before = clause.slice(0, match.index);
       let start = 0;
       for (const separator of before.matchAll(SEGMENT_SEPARATOR)) {

@@ -69,6 +69,7 @@ export class LlmService {
       case LlmTask.ARTICLE_WRITING:
         return models.writing;
       case LlmTask.OUTLOOK:
+      case LlmTask.OUTLOOK_REPAIR:
         return models.outlook;
     }
   }

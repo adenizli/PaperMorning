@@ -178,7 +178,7 @@ describe('exhausted edition recovery (PostgreSQL)', () => {
       recoverable: true,
       databaseWrites: 0,
       llmCalls: 0,
-      llmCallsIfExecuted: 1, // the Ufuk Raporu only
+      llmCallsIfExecuted: 2, // the Ufuk Raporu only: a generation and at most one repair
       run: { attempts: 5, maxAttempts: 5, errorKind: 'TRUNCATED', recoveredAt: null },
       exhausted: [
         {

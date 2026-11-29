@@ -20,6 +20,8 @@ export interface OutlookGenerationRecord {
   retryable: boolean;
   errorKind: string | null;
   errorMessage: string | null;
+  /** RUNNING: when the holder's lease ends (a crashed worker's row is taken over after it). */
+  leaseExpiresAt: Date | null;
 }
 
 export type OutlookGenerationClaim =
@@ -169,5 +171,6 @@ function toRecord(e: OutlookGenerationEntity): OutlookGenerationRecord {
     retryable: e.retryable,
     errorKind: e.errorKind,
     errorMessage: e.errorMessage,
+    leaseExpiresAt: e.leaseExpiresAt,
   };
 }

@@ -43,10 +43,17 @@ import {
   OUTLOOK_PROMPT_VERSION,
   OUTLOOK_SCHEMA_VERSION,
   OUTLOOK_VALIDATION_VERSION,
+  OutlookAction,
+  OutlookPaper,
+  OutlookPlan,
   OutlookService,
+  OutlookTrace,
   schemaShape,
 } from './outlook.service';
-import { GenerationStatus } from '../model/article-variant.model';
+import { OUTLOOK_VALIDATOR_REVISION } from './outlook-diagnostics';
+import { OUTLOOK_REPAIR_VERSION } from './outlook-repair';
+import { MAX_OUTLOOK_ATTEMPTS } from '../repository/outlook-generation-repository.service';
+import type { OutlookDraftRecord } from '../repository/outlook-draft-repository.service';
 import { LlmTask } from '../../../service/llm/llm.types';
 import { PublicationError } from './publication-error';
 
@@ -81,10 +88,15 @@ export interface OutlookResumePlan {
     fingerprint: string;
     status: string | null;
     retryable: boolean | null;
+    attempts: number;
+    maxAttempts: number;
     errorKind: string | null;
     errorMessage: string | null;
+    /** What the Ufuk Raporu step would do (see OutlookService.planFor). */
+    plannedAction: OutlookAction;
   } | null;
   articleCallsIfExecuted: number;
+  /** Upper bound: a generation and at most one targeted repair (0 for a reusable report). */
   outlookCallsIfExecuted: number;
   budget: { remainingUsd: number; neededUsd: number } | null;
 }
@@ -328,14 +340,14 @@ export class PublicationService {
       refusals.push('The remaining articles have no full-page lead');
     }
     const toWrite = keptItems.filter((i) => !finished.has(i.analysisId));
-    const outlookUsd = await this.outlook.plannedCostUsd(
-      keptItems.map((item, index) => ({
-        paperKey: `P${index + 1}`,
-        view: views.get(item.analysisId)!,
-      })),
-      language,
-      leadLevelOf(profile),
-    );
+    const outlookPapers = keptItems.map((item, index) => ({
+      paperKey: `P${index + 1}`,
+      view: views.get(item.analysisId)!,
+    }));
+    const outlookCalls =
+      outlookPapers.length === 0
+        ? 0
+        : (await this.outlook.planFor(outlookPapers, language, leadLevelOf(profile))).calls.max;
     const neededUsd =
       keptItems.length === 0
         ? 0
@@ -359,7 +371,7 @@ export class PublicationService {
       run: runView,
       exhausted,
       kept,
-      llmCallsIfExecuted: toWrite.length + (outlookUsd > 0 ? 1 : 0),
+      llmCallsIfExecuted: toWrite.length + outlookCalls,
       budget: { remainingUsd, neededUsd },
     };
   }
@@ -583,24 +595,28 @@ export class PublicationService {
         'No recorded grammar rejection of an obsolete outlook contract for these papers',
       );
     }
-    plan.current = await this.outlook.currentGeneration(
-      edition.papers,
-      edition.language,
-      edition.level,
-    );
-    if (plan.current.status === GenerationStatus.FAILED && !plan.current.retryable) {
+    const outlookPlan = await this.outlook.planFor(edition.papers, edition.language, edition.level);
+    plan.current = {
+      ...(await this.outlook.currentGeneration(edition.papers, edition.language, edition.level)),
+      plannedAction: outlookPlan.action,
+    };
+    if (outlookPlan.action === 'NOT_RETRYABLE') {
       return refuse(
         `The current outlook contract was also rejected permanently (${plan.current.errorKind ?? 'unknown'})`,
       );
     }
-    const neededUsd = await this.outlook.plannedCostUsd(
-      edition.papers,
-      edition.language,
-      edition.level,
-    );
+    if (outlookPlan.action === 'EXHAUSTED') {
+      return refuse(
+        `The current outlook contract used ${plan.current.attempts}/${MAX_OUTLOOK_ATTEMPTS} attempts and no stored draft passes validation (inspect with outlook:drafts)`,
+      );
+    }
+    if (outlookPlan.action === 'BUSY') {
+      return refuse('An Ufuk Raporu for these papers is being written by another worker');
+    }
+    const neededUsd = outlookPlan.worstCaseUsd;
     const { remainingUsd } = await this.llm.budgetStatus();
     plan.budget = { remainingUsd, neededUsd };
-    plan.outlookCallsIfExecuted = neededUsd > 0 ? 1 : 0;
+    plan.outlookCallsIfExecuted = outlookPlan.calls.max;
     if (neededUsd > remainingUsd) {
       return refuse(
         `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; the report may need up to ${neededUsd.toFixed(4)} USD`,
@@ -662,13 +678,8 @@ export class PublicationService {
     return { ...(await this.runClaimed(claim.run, claim.claimToken, profile, issueDate)), plan };
   }
 
-  /**
-   * Isolated Ufuk Raporu for an edition's written articles (`outlook:trial`): the same papers,
-   * keys and level preparation would use. Dry run: the request configuration and reservation.
-   * `execute`: ONE call through the normal outlook path, so a validated report is stored in the
-   * shared outlook cache and preparation reuses it instead of paying again. No run state changes.
-   */
-  async trialOutlook(userId: string, issueDate: string, execute: boolean) {
+  /** The written edition an isolated Ufuk Raporu run is for (trial, drafts, repair). */
+  private async writtenEdition(userId: string, issueDate: string) {
     const run = await this.runs.findByUserDate(userId, issueDate);
     if (!run?.checkpoint.selection?.length) {
       throw new PublicationError(
@@ -686,18 +697,38 @@ export class PublicationService {
         false,
       );
     }
+    return edition;
+  }
+
+  private outlookContract() {
+    return {
+      promptVersion: OUTLOOK_PROMPT_VERSION,
+      schemaVersion: OUTLOOK_SCHEMA_VERSION,
+      validationVersion: OUTLOOK_VALIDATION_VERSION,
+      validatorRevision: OUTLOOK_VALIDATOR_REVISION,
+      repairVersion: OUTLOOK_REPAIR_VERSION,
+    };
+  }
+
+  /**
+   * Isolated Ufuk Raporu for an edition's written articles (`outlook:trial`): the same papers,
+   * keys and level preparation would use. Dry run: the request configuration, the planned
+   * action (reuse, revalidate, repair, generate) and its reservation. `execute`: ONE attempt
+   * through the normal outlook path (a generation and at most one targeted repair, or a repair
+   * of the stored draft), so a validated report is stored in the shared outlook cache and
+   * preparation reuses it instead of paying again. No run state changes.
+   */
+  async trialOutlook(userId: string, issueDate: string, execute: boolean) {
+    const edition = await this.writtenEdition(userId, issueDate);
     const feedback = await this.outlook.retryFeedback(
       edition.papers,
       edition.language,
       edition.level,
     );
     const request = this.outlook.requestFor(edition.papers, edition.level, feedback);
+    const plan = await this.outlook.planFor(edition.papers, edition.language, edition.level);
     const report = {
-      contract: {
-        promptVersion: OUTLOOK_PROMPT_VERSION,
-        schemaVersion: OUTLOOK_SCHEMA_VERSION,
-        validationVersion: OUTLOOK_VALIDATION_VERSION,
-      },
+      contract: this.outlookContract(),
       feedbackIncluded: feedback !== null,
       papers: edition.papers.map((p) => ({ paperKey: p.paperKey, analysisId: p.view.analysisId })),
       model: this.llm.modelFor(LlmTask.OUTLOOK),
@@ -711,21 +742,83 @@ export class PublicationService {
         edition.language,
         edition.level,
       ),
+      ...planSummary(plan),
       executed: false,
       result: null as Record<string, unknown> | null,
     };
     if (!execute) return report;
+    return this.executeOutlook(edition, report, false);
+  }
+
+  /** `outlook:drafts`: the generation, its drafts and the planned action (read-only). */
+  async inspectOutlookDrafts(userId: string, issueDate: string) {
+    const edition = await this.writtenEdition(userId, issueDate);
+    const plan = await this.outlook.planFor(edition.papers, edition.language, edition.level);
+    const drafts = plan.generation ? await this.outlook.draftsOf(plan.generation.id) : [];
+    return {
+      contract: this.outlookContract(),
+      papers: edition.papers.map((p) => ({ paperKey: p.paperKey, analysisId: p.view.analysisId })),
+      fingerprint: plan.fingerprint,
+      generation: plan.generation,
+      ...planSummary(plan),
+      latestDraft: plan.latestDraft,
+      drafts: drafts.map(draftView),
+    };
+  }
+
+  /**
+   * `outlook:repair`: revalidate or repair the stored draft only (never a new generation). Dry
+   * run by default; `execute` makes at most one targeted repair call under one attempt, or none
+   * when the stored draft already passes the current validator.
+   */
+  async repairOutlook(userId: string, issueDate: string, execute: boolean) {
+    const edition = await this.writtenEdition(userId, issueDate);
+    const plan = await this.outlook.planFor(edition.papers, edition.language, edition.level);
+    const refusal =
+      plan.action === 'REPAIR' || plan.action === 'REVALIDATE'
+        ? null
+        : `Nothing to repair (${plan.action}: ${plan.reason})`;
+    const report = {
+      contract: this.outlookContract(),
+      fingerprint: plan.fingerprint,
+      generation: plan.generation,
+      ...planSummary(plan),
+      latestDraft: plan.latestDraft,
+      refusal,
+      executed: false,
+      result: null as Record<string, unknown> | null,
+    };
+    if (!execute || refusal) return report;
+    return this.executeOutlook(edition, report, true);
+  }
+
+  private async executeOutlook<T extends object>(
+    edition: { papers: OutlookPaper[]; language: string; level: KnowledgeLevel },
+    report: T,
+    repairOnly: boolean,
+  ) {
+    const trace: OutlookTrace = { calls: [] };
+    const run = {
+      action: () => trace.action ?? null,
+      details: () => ({
+        draftRevision: trace.draftRevision ?? null,
+        calls: trace.calls,
+        repair: trace.repair ?? null,
+      }),
+    };
     try {
       const outlook = await this.outlook.getOrCreate(
         edition.papers,
         edition.language,
         edition.level,
+        { trace, repairOnly },
       );
       return {
         ...report,
         executed: true,
         result: {
           outcome: 'VALID',
+          action: run.action(),
           fingerprint: outlook.fingerprint,
           mode: outlook.mode,
           cited: [
@@ -744,6 +837,7 @@ export class PublicationService {
             industry: outlook.industryOpportunities.length,
           },
           storedForReuse: true,
+          ...run.details(),
         },
       };
     } catch (error) {
@@ -755,6 +849,7 @@ export class PublicationService {
           outcome: failure.kind,
           retryable: failure.retryable,
           error: failure.message.slice(0, 500),
+          ...run.details(),
         },
       };
     }
@@ -1375,4 +1470,43 @@ class RunLease {
 
 function rank(priority: TopicPriority): number {
   return priority === TopicPriority.HIGH ? 3 : priority === TopicPriority.MEDIUM ? 2 : 1;
+}
+
+/** The planned Ufuk Raporu action as operator commands report it. */
+function planSummary(plan: OutlookPlan) {
+  return {
+    plannedAction: plan.action,
+    plannedReason: plan.reason,
+    callsIfExecuted: plan.calls,
+    plannedWorstCaseUsd: plan.worstCaseUsd,
+    inputBytes: plan.inputBytes,
+  };
+}
+
+/** A draft for `outlook:drafts`: metadata, usage and bounded diagnostics, never the full text. */
+function draftView(d: OutlookDraftRecord) {
+  const diagnostics = (d.diagnostics ?? null) as Record<string, unknown> | null;
+  const patch = d.patch as { edits?: { path?: unknown }[] } | null;
+  return {
+    revision: d.revision,
+    parentRevision: d.parentRevision,
+    kind: d.kind,
+    attempt: d.attempt,
+    status: d.status,
+    contract: {
+      promptVersion: d.promptVersion,
+      schemaVersion: d.schemaVersion,
+      validationVersion: d.validationVersion,
+    },
+    validatorRevision: d.validatorRevision,
+    responseBytes: d.responseBytes,
+    responseStored: d.response !== null && d.response !== undefined,
+    usage: d.usage,
+    patchedPaths: Array.isArray(patch?.edits)
+      ? patch.edits.map((e) => (typeof e?.path === 'string' ? e.path : null))
+      : [],
+    diagnostics,
+    createdAt: d.createdAt.toISOString(),
+    validatedAt: d.validatedAt?.toISOString() ?? null,
+  };
 }

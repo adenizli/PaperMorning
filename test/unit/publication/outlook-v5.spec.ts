@@ -128,7 +128,7 @@ describe('outlook-v5: a flat provider contract, the same report', () => {
   it('asks for medium effort for the report and leaves article writing at low', () => {
     const config = testConfig();
     const llm = new LlmService(config, null, {} as never);
-    const outlook = new OutlookService(config, llm, {} as never, {} as never);
+    const outlook = new OutlookService(config, llm, {} as never, {} as never, {} as never);
     const request = outlook.requestFor(papers(4), KnowledgeLevel.BEGINNER);
     expect(request).toMatchObject({ effort: 'medium', maxTokens: 10_000, schema: OUTLOOK_SCHEMA });
     const writer = new ArticleWritingService(config, llm, {} as never);
