@@ -219,7 +219,7 @@ describe('article-v3 / outlook-v3: scope of absence for abstract-only sources', 
     expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${PUBLISHED}" yanlış`);
     expect(ARTICLE_SYSTEM_PROMPT).toContain(`"${CORRECT}" doğru`);
     expect(ARTICLE_SYSTEM_PROMPT).toContain('hipotez');
-    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v4');
+    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v5');
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('özette ele alınmıyor');
   });
 
@@ -532,8 +532,8 @@ describe('outlook-v2: single-study vs cross-study', () => {
   const claim = (statement: string, paperKeys: string[]) => ({ statement, paperKeys });
 
   it('is a new prompt/schema version with explicit single and multi-paper instructions', () => {
-    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v4');
-    expect(OUTLOOK_SCHEMA_VERSION).toBe(3);
+    expect(OUTLOOK_PROMPT_VERSION).toBe('outlook-v5');
+    expect(OUTLOOK_SCHEMA_VERSION).toBe(4);
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('MOD: TEK_ÇALIŞMA');
     expect(OUTLOOK_SYSTEM_PROMPT).toContain('MOD: ÇOKLU_ÇALIŞMA');
     expect(OUTLOOK_SYSTEM_PROMPT).toMatch(/"Eğilim", "uzlaşı"/);

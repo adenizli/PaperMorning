@@ -121,6 +121,71 @@ export function cannedOutlook(
   };
 }
 
+/**
+ * The provider-facing (schema 4) form of a report-shaped canned Outlook: what the fake Claude
+ * returns; production normalizes it back (normalizeOutlookResponse).
+ */
+export function outlookResponse(report: Record<string, unknown>): Record<string, unknown> {
+  type Claim = { statement: string; paperKeys: string[] };
+  const claims = (section: string, list: unknown) =>
+    ((list as Claim[] | undefined) ?? []).map((c) => ({
+      section,
+      statement: c.statement,
+      paperKeys: c.paperKeys,
+      kind: '',
+      evidenceStrength: '',
+    }));
+  const directions = (
+    (report.emergingDirections as (Claim & { kind: string; evidenceStrength: string })[]) ?? []
+  ).map((d) => ({ section: 'DIRECTION', ...d }));
+  const academic = (report.academicOpportunities as Record<string, unknown>[]) ?? [];
+  const industry = (report.industryOpportunities as Record<string, unknown>[]) ?? [];
+  const development = (report.development as Record<string, unknown>) ?? {};
+  const nextStep = (report.nextStep as Record<string, unknown>) ?? {};
+  const gaps = (report.insufficientEvidence as Record<string, string | null>) ?? {};
+  return {
+    claims: [
+      ...claims('SYNTHESIS', [report.synthesis]),
+      ...claims('WEEK_OVERVIEW', report.weekOverview ? [report.weekOverview] : []),
+      ...claims('EVIDENCE', report.evidence),
+      ...claims('INFERENCE', report.inferences),
+      ...claims('CONTRAST', report.contrasts),
+      ...directions,
+    ],
+    opportunities: [
+      ...academic.map((o) => ({
+        track: 'ACADEMIC',
+        title: o.question,
+        rationale: o.hypothesis,
+        firstStep: o.firstExperiment,
+        metrics: o.metrics,
+        risks: [o.risks],
+        maturity: '',
+        paperKeys: o.paperKeys,
+      })),
+      ...industry.map((o) => ({
+        track: 'INDUSTRY',
+        title: o.idea,
+        rationale: o.need,
+        firstStep: o.pilot,
+        metrics: o.metrics,
+        risks: o.barriers,
+        maturity: o.maturity,
+        paperKeys: o.paperKeys,
+      })),
+    ],
+    direction: development.direction,
+    uncertainties: development.uncertainties,
+    falsifiers: development.falsifiers,
+    nextAction: nextStep.action,
+    nextMeasure: nextStep.measure,
+    teaser: report.teaser,
+    gapAcademic: gaps.academic ?? '',
+    gapIndustry: gaps.industry ?? '',
+    gapSynthesis: gaps.synthesis ?? '',
+  };
+}
+
 /** Fake Claude that answers every PaperMorning task with schema-valid canned output. */
 export function routingHandler(
   overrides: Partial<
@@ -138,9 +203,11 @@ export function routingHandler(
         return { data: cannedArticle(undefined, formatOfPrompt(params)) };
       case 'OUTLOOK':
         return {
-          data: cannedOutlook([
-            ...new Set([...prompt.matchAll(/\\"paperKey\\": \\"(P\d+)\\"/g)].map((m) => m[1])),
-          ]),
+          data: outlookResponse(
+            cannedOutlook([
+              ...new Set([...prompt.matchAll(/\\"paperKey\\": \\"(P\d+)\\"/g)].map((m) => m[1])),
+            ]),
+          ),
         };
       default:
         return { data: { relevant: true, relevanceScore: 0.5, reason: 'relevant' } };

@@ -107,6 +107,17 @@ export interface PublicationCheckpoint {
    * Present at most once; a recovered run is never recovered again.
    */
   recovery?: RecoveryAudit;
+  /**
+   * Audit of the single resume of an edition blocked at OUTLOOK by the provider's rejection of
+   * an obsolete outlook contract (`publication:resume-outlook`). Present at most once.
+   */
+  outlookResume?: {
+    requestedAt: string;
+    reason: string | null;
+    attemptCountBefore: number;
+    rejected: { promptVersion: string; fingerprint: string; errorMessage: string };
+    contract: { promptVersion: string; schemaVersion: number };
+  };
   /** Per analysisId; absent in checkpoints written before article-v6 (planned on resume). */
   evidence?: Record<string, EvidenceDecision>;
   /**

@@ -120,6 +120,48 @@ export class PublicationRunRepositoryService {
     return { outcome: 'CLAIMED', run, claimToken };
   }
 
+  /**
+   * One audited resume of an edition blocked at the OUTLOOK stage by a permanent provider
+   * rejection (`publication:resume-outlook --execute`). Fenced and narrow: only while the run is
+   * still FAILED, non-retryable, REQUEST_REJECTED at stage OUTLOOK, at exactly the attempt count
+   * the plan saw, and never resumed this way before. The attempt counter is incremented (never
+   * reset); retryability of other runs and errors is unchanged.
+   */
+  async claimOutlookResume(
+    id: string,
+    expectedAttemptCount: number,
+    leaseSeconds: number,
+    audit: Record<string, unknown>,
+  ): Promise<PublicationRunClaim | null> {
+    const result: unknown = await this.repo.query(
+      `UPDATE publication_run
+          SET status = 'RUNNING',
+              attempt_count = attempt_count + 1,
+              lease_expires_at = now() + make_interval(secs => $3),
+              claim_token = gen_random_uuid(),
+              checkpoint = jsonb_set(coalesce(checkpoint, '{}'::jsonb), '{outlookResume}', $4::jsonb),
+              updated_at = now()
+        WHERE id = $1 AND status = 'FAILED' AND NOT retryable
+          AND error_kind = 'REQUEST_REJECTED' AND stage = 'OUTLOOK'
+          AND attempt_count = $2
+          AND NOT (coalesce(checkpoint, '{}'::jsonb) ? 'outlookResume')
+        RETURNING claim_token`,
+      [id, expectedAttemptCount, leaseSeconds, JSON.stringify(audit)],
+    );
+    return this.claimedRow(id, result);
+  }
+
+  /** UPDATE ... RETURNING through the PostgreSQL driver yields [rows, affectedCount]. */
+  private async claimedRow(id: string, result: unknown): Promise<PublicationRunClaim | null> {
+    const rows = (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result) as {
+      claim_token?: unknown;
+    }[];
+    const claimToken = rows[0]?.claim_token;
+    if (typeof claimToken !== 'string') return null;
+    const run = toModel(await this.repo.findOneByOrFail({ id }));
+    return { outcome: 'CLAIMED', run, claimToken };
+  }
+
   /** Persists a checkpoint and extends the lease (heartbeat) while the claim is held. */
   async checkpoint(
     id: string,

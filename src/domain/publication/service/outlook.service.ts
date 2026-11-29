@@ -50,8 +50,24 @@ import { PublicationError } from './publication-error';
  * opportunities, and uncertainties / counterarguments; plus the week's overview for the front
  * page. Schema 3 adds `emergingDirections` and `weekOverview`; same single Claude call.
  */
-export const OUTLOOK_PROMPT_VERSION = 'outlook-v4';
-export const OUTLOOK_SCHEMA_VERSION = 3;
+/**
+ * outlook-v5 / schema 4 (2026-11-29): the provider rejected the schema-3 response format
+ * ("The compiled grammar is too large", HTTP 400). Same sections, same report model, same checks;
+ * the provider-facing schema is flat: one uniform `claims` list (section-tagged), one uniform
+ * `opportunities` list (track-tagged) and plain strings, with no enums and no null unions. The
+ * response is normalized deterministically into OutlookReportModel and validated as before.
+ * One Claude call per report; `medium` effort where the model supports it.
+ */
+export const OUTLOOK_PROMPT_VERSION = 'outlook-v5';
+export const OUTLOOK_SCHEMA_VERSION = 4;
+/** Outlook contracts the provider rejected for grammar size (resumable, see publication). */
+export const OBSOLETE_OUTLOOK_CONTRACTS: readonly {
+  promptVersion: string;
+  schemaVersion: number;
+}[] = [{ promptVersion: 'outlook-v4', schemaVersion: 3 }];
+/** The provider's rejection of a response schema whose grammar is too large. */
+export const GRAMMAR_TOO_LARGE = /compiled grammar is too large/i;
+export const OUTLOOK_EFFORT = 'medium' as const;
 const DIRECTION_KINDS: DirectionKind[] = ['OBSERVATION', 'HYPOTHESIS', 'PREDICTION'];
 const STRENGTHS: EvidenceStrength[] = ['STRONG', 'MODERATE', 'LIMITED'];
 export const OUTLOOK_TITLE = 'Ufuk Raporu — Araştırma ve Uygulama Fırsatları';
@@ -107,110 +123,91 @@ export interface OutlookPaper {
   view: ResearchPaperView;
 }
 
-const CLAIM = {
-  type: 'object',
-  properties: {
-    statement: { type: 'string' },
-    paperKeys: { type: 'array', items: { type: 'string' } },
-  },
-  required: ['statement', 'paperKeys'],
-  additionalProperties: false,
-};
-const NULLABLE_STRING = { anyOf: [{ type: 'string' }, { type: 'null' }] };
-const STRINGS = { type: 'array', items: { type: 'string' } };
+const STRING = { type: 'string' };
+const STRINGS = { type: 'array', items: STRING };
+/** Claim sections of the flat schema and where they land in OutlookReportModel. */
+export const CLAIM_SECTIONS = [
+  'SYNTHESIS',
+  'WEEK_OVERVIEW',
+  'EVIDENCE',
+  'INFERENCE',
+  'CONTRAST',
+  'DIRECTION',
+] as const;
+export const OPPORTUNITY_TRACKS = ['ACADEMIC', 'INDUSTRY'] as const;
 
-const OUTLOOK_SCHEMA = {
+/**
+ * Provider-facing response schema (schema 4): two uniform item types and plain strings. Section,
+ * track, kind, strength and maturity are plain strings checked locally (no enums), and "no
+ * reason" is an empty string (no null unions).
+ */
+export const OUTLOOK_SCHEMA = {
   type: 'object',
   properties: {
-    synthesis: CLAIM,
-    evidence: { type: 'array', items: CLAIM },
-    inferences: { type: 'array', items: CLAIM },
-    contrasts: { type: 'array', items: CLAIM },
-    emergingDirections: {
+    claims: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          statement: { type: 'string' },
-          kind: { type: 'string', enum: DIRECTION_KINDS },
-          evidenceStrength: { type: 'string', enum: STRENGTHS },
+          section: STRING,
+          statement: STRING,
           paperKeys: STRINGS,
+          kind: STRING,
+          evidenceStrength: STRING,
         },
-        required: ['statement', 'kind', 'evidenceStrength', 'paperKeys'],
+        required: ['section', 'statement', 'paperKeys', 'kind', 'evidenceStrength'],
         additionalProperties: false,
       },
     },
-    weekOverview: CLAIM,
-    academicOpportunities: {
+    opportunities: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          question: { type: 'string' },
-          hypothesis: { type: 'string' },
-          firstExperiment: { type: 'string' },
+          track: STRING,
+          title: STRING,
+          rationale: STRING,
+          firstStep: STRING,
           metrics: STRINGS,
-          risks: { type: 'string' },
+          risks: STRINGS,
+          maturity: STRING,
           paperKeys: STRINGS,
         },
-        required: ['question', 'hypothesis', 'firstExperiment', 'metrics', 'risks', 'paperKeys'],
+        required: [
+          'track',
+          'title',
+          'rationale',
+          'firstStep',
+          'metrics',
+          'risks',
+          'maturity',
+          'paperKeys',
+        ],
         additionalProperties: false,
       },
     },
-    industryOpportunities: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          idea: { type: 'string' },
-          need: { type: 'string' },
-          pilot: { type: 'string' },
-          metrics: STRINGS,
-          barriers: STRINGS,
-          maturity: { type: 'string', enum: MATURITIES },
-          paperKeys: STRINGS,
-        },
-        required: ['idea', 'need', 'pilot', 'metrics', 'barriers', 'maturity', 'paperKeys'],
-        additionalProperties: false,
-      },
-    },
-    development: {
-      type: 'object',
-      properties: { direction: { type: 'string' }, uncertainties: STRINGS, falsifiers: STRINGS },
-      required: ['direction', 'uncertainties', 'falsifiers'],
-      additionalProperties: false,
-    },
-    nextStep: {
-      type: 'object',
-      properties: { action: { type: 'string' }, measure: { type: 'string' } },
-      required: ['action', 'measure'],
-      additionalProperties: false,
-    },
-    insufficientEvidence: {
-      type: 'object',
-      properties: {
-        academic: NULLABLE_STRING,
-        industry: NULLABLE_STRING,
-        synthesis: NULLABLE_STRING,
-      },
-      required: ['academic', 'industry', 'synthesis'],
-      additionalProperties: false,
-    },
-    teaser: { type: 'string' },
+    direction: STRING,
+    uncertainties: STRINGS,
+    falsifiers: STRINGS,
+    nextAction: STRING,
+    nextMeasure: STRING,
+    teaser: STRING,
+    gapAcademic: STRING,
+    gapIndustry: STRING,
+    gapSynthesis: STRING,
   },
   required: [
-    'synthesis',
-    'evidence',
-    'inferences',
-    'contrasts',
-    'emergingDirections',
-    'weekOverview',
-    'academicOpportunities',
-    'industryOpportunities',
-    'development',
-    'nextStep',
-    'insufficientEvidence',
+    'claims',
+    'opportunities',
+    'direction',
+    'uncertainties',
+    'falsifiers',
+    'nextAction',
+    'nextMeasure',
     'teaser',
+    'gapAcademic',
+    'gapIndustry',
+    'gapSynthesis',
   ],
   additionalProperties: false,
 };
@@ -222,34 +219,36 @@ export const OUTLOOK_SYSTEM_PROMPT = `Sen PaperMorning'in kapanış bölümü "U
 
 Kanıt kuralları:
 - Yalnızca verilen özetleri ve yapılandırılmış analizleri kullan. Her esaslı araştırma iddiası ve her öneri paperKeys alanında verilen anahtarlardan (P1, P2, ...) en az birine dayanmalı. Başka kaynak uydurma.
-- Gözlem, hipotez ve öngörüyü ayır. "evidence" yalnızca kaynakların gerçekten bildirdiği bulgulardır ("yazarlar ... bildiriyor"). "inferences" PaperMorning'in yorumudur ve kanıtlanmış sonuç gibi yazılmaz. Öneriler (akademik/sektörel fırsatlar, nextStep) ayrıca önerdir.
+- Gözlem, hipotez ve öngörüyü ayır. EVIDENCE iddiaları yalnızca kaynakların gerçekten bildirdiği bulgulardır ("yazarlar ... bildiriyor"). INFERENCE iddiaları PaperMorning'in yorumudur ve kanıtlanmış sonuç gibi yazılmaz. Öneriler (akademik/sektörel fırsatlar, nextAction) ayrıca önerdir.
 - Bildirilmeyen veriden sonuç çıkarma: kaynak "on kombinasyonun dokuzunda iyileşme" diyorsa onuncu hakkında hiçbir şey bilinmez; "kalan bir kombinasyonun sonucu belirtilmiyor" de.
 - Karşılaştırma tabanı, örneklem, veri kümesi veya deney koşulları belirtilmemişse karşılaştırmaları nitele ve genelleme yapma. Ön baskı ve yalnızca özete dayanan analizlerde kesinlik düzeyini düşür ve bunu belirsizlikler arasında an. Hakemli yayın ile ön baskıyı ayırt et.
 - Analizlerde ve özetlerde geçmeyen hiçbir sayıyı yazma; yalnızca yer doldurmak için istatistik tekrarlama.
 - Kapsam: coverage "ABSTRACT_ONLY" olan bir çalışmanın yalnızca özetini biliyorsun. Özette geçmeyen bir konu makalede olmadığı anlamına gelmez: "bu çalışmada ele alınmıyor", "yazarlar test etmiyor" YAZMA; "özette ele alınmıyor", "özette belirtilmiyor" yaz.
 - Birbirinden bağımsız çalışmalar arasında ilişki uydurma. Bu sayıdaki birkaç çalışma bir alanın genel uzlaşısını veya eğilimini kanıtlamaz: "alan ... konusunda uzlaştı", "literatür gösteriyor" yazma; kapsamı belirt ("bu sayıdaki iki çalışma ...").
-- Kanıt yetersizse fırsat uydurma: ilgili dizi boş kalsın ve insufficientEvidence alanında nedenini açıkla. Aksi halde bu alanlar null olsun.
+- Kanıt yetersizse fırsat uydurma: o türden fırsat yazma ve nedenini gapAcademic / gapIndustry alanında açıkla. Ortak sonuç kurulamıyorsa nedeni gapSynthesis alanındadır. Neden yoksa bu alanlar boş dize ("") olsun.
+
+Yanıt biçimi: "claims" listesinde her iddia bir "section" taşır; "opportunities" listesinde her fırsat bir "track" taşır. "kind", "evidenceStrength" ve "maturity" yalnızca aşağıda belirtilen yerlerde doldurulur, diğer yerlerde boş dize ("") olur.
 
 Bölümler (gazete dili: açık, ölçülü, akademik rapor dili ve tanıtım dili yok; HTML veya sayfa yönergesi yok):
-1. Büyük resim — synthesis: seçilen gelişmeler birlikte ne söylüyor? 1–3 cümle.
-2. Yükselen yönler — emergingDirections: umut verici araştırma yönleri. Her madde için kind: OBSERVATION (kaynakların bildirdiği bir gelişme), HYPOTHESIS (test edilmesi gereken bir yorum) ya da PREDICTION (ileriye dönük bir beklenti; ihtiyatlı yaz). evidenceStrength: STRONG yalnızca birden çok bağımsız kaynağın, en az biri hakemli olmak üzere, doğrudan desteklediği durumlar içindir; ön baskıya ve yalnızca özete dayanan destek en fazla MODERATE; tek ve dolaylı destek LIMITED.
-3. evidence ve inferences: yönlerin ve büyük resmin dayandığı kısa bulgular ve yorumlar; makalelerde zaten anlatılan ayrıntıyı tekrar etme.
-4. Akademik fırsatlar: açık kalan soru, test edilebilir hipotez, düşük maliyetli ilk deney ve ölçülecek metrikler. "Yayınlanabilir/özgün" iddiasında bulunma.
-5. Sektörel fırsatlar: gerçekçi uygulama, karşıladığı ihtiyaç, küçük bir pilot, metrikler, engeller (maliyet, ölçek, regülasyon, veri, güvenlik) ve olgunluk (RESEARCH / EARLY_PROTOTYPE / FIELD_TESTED). "Kesin büyüyecek", "kesin kazandırır" gibi ifadeler yasak.
-6. Belirsizlikler ve karşı argümanlar — development: direction (kanıtın gösterdiği yön, ölçülü), uncertainties (mevcut kanıtın neyi göstermediği), falsifiers (bu yorumu çürütebilecek koşullar ve karşı argümanlar).
-7. weekOverview: kapak için haftanın 2–4 cümlelik genel görünümü. Yalnızca bu sayıdaki gelişmelerden söz eder ve andığı çalışmaların paperKeys'ini verir; makaleleri kopyalamaz.
-8. nextStep: okurun bu hafta yapabileceği somut ve ölçülebilir ilk adım. teaser: kapak ve e-posta için bölümün en güçlü fikrini anlatan 1–2 cümle.
+1. Büyük resim — section SYNTHESIS (tam olarak bir tane): seçilen gelişmeler birlikte ne söylüyor? 1–3 cümle.
+2. Yükselen yönler — section DIRECTION: umut verici araştırma yönleri. Her madde için kind: OBSERVATION (kaynakların bildirdiği bir gelişme), HYPOTHESIS (test edilmesi gereken bir yorum) ya da PREDICTION (ileriye dönük bir beklenti; ihtiyatlı yaz). evidenceStrength: STRONG yalnızca birden çok bağımsız kaynağın, en az biri hakemli olmak üzere, doğrudan desteklediği durumlar içindir; ön baskıya ve yalnızca özete dayanan destek en fazla MODERATE; tek ve dolaylı destek LIMITED.
+3. section EVIDENCE ve INFERENCE: yönlerin ve büyük resmin dayandığı kısa bulgular ve yorumlar; makalelerde zaten anlatılan ayrıntıyı tekrar etme.
+4. Akademik fırsatlar — track ACADEMIC: title açık kalan soru, rationale test edilebilir hipotez, firstStep düşük maliyetli ilk deney, metrics ölçülecek metrikler, risks riskler. "Yayınlanabilir/özgün" iddiasında bulunma.
+5. Sektörel fırsatlar — track INDUSTRY: title gerçekçi uygulama, rationale karşıladığı ihtiyaç, firstStep küçük bir pilot, metrics metrikler, risks engeller (maliyet, ölçek, regülasyon, veri, güvenlik) ve maturity olgunluk (RESEARCH / EARLY_PROTOTYPE / FIELD_TESTED). "Kesin büyüyecek", "kesin kazandırır" gibi ifadeler yasak.
+6. Belirsizlikler ve karşı argümanlar: direction (kanıtın gösterdiği yön, ölçülü), uncertainties (mevcut kanıtın neyi göstermediği), falsifiers (bu yorumu çürütebilecek koşullar ve karşı argümanlar).
+7. section WEEK_OVERVIEW (tam olarak bir tane): kapak için haftanın 2–4 cümlelik genel görünümü. Yalnızca bu sayıdaki gelişmelerden söz eder ve andığı çalışmaların paperKeys'ini verir; makaleleri kopyalamaz.
+8. nextAction ve nextMeasure: okurun bu hafta yapabileceği somut ilk adım ve nasıl ölçüleceği. teaser: kapak ve e-posta için bölümün en güçlü fikrini anlatan 1–2 cümle.
 
 MOD: TEK_ÇALIŞMA (sayıda yalnızca bir çalışma varsa):
 - Bu, tek bir çalışmanın eleştirel değerlendirmesidir. "Eğilim", "uzlaşı", "çalışmalar gösteriyor", "alan bu yöne gidiyor" gibi birden fazla kaynak gerektiren ifadeler kullanma; evidenceStrength STRONG olamaz.
-- En fazla ${single.evidence} evidence, ${single.inferences} inferences, ${single.directions} yön, ${single.academic} akademik ve ${single.industry} sektörel fırsat, ${single.uncertainties} belirsizlik, ${single.falsifiers} çürütme koşulu; her listede en fazla ${single.listItems} madde. contrasts boş dizi olsun.
+- En fazla ${single.evidence} EVIDENCE, ${single.inferences} INFERENCE, ${single.directions} DIRECTION, ${single.academic} akademik ve ${single.industry} sektörel fırsat, ${single.uncertainties} belirsizlik, ${single.falsifiers} çürütme koşulu; her listede en fazla ${single.listItems} madde. CONTRAST iddiası yazma.
 
 MOD: ÇOKLU_ÇALIŞMA (iki veya daha fazla çalışma):
-- synthesis çalışmalar arasındaki ilişkiyi söyler (aynı sorunu farklı yöntemlerle mi ele alıyorlar, biri diğerinin eksiğini mi tamamlıyor, farklı koşullarda mı denenmişler) ve en az iki paperKey'e dayanır; weekOverview da en az iki çalışmayı anar.
-- contrasts: her madde "İlişki:", "Uyuşma:" ya da "Ayrışma:" ile başlar ve en az iki paperKey'e dayanır. "Uyuşma" yalnızca çalışmalar gerçekten aynı şeyi bildiriyorsa yazılır. Ortak bir sonuç yoksa yalnızca ilişki ve ayrışmaları yaz ve insufficientEvidence.synthesis içinde ortak sonuç kurulamadığını açıkla.
-- Araştırma boşlukları: hiçbir özette yanıtlanmayan önemli soruları development.uncertainties içinde "Boşluk:" ile başlayarak yaz ("... hiçbir özette ele alınmıyor").
+- SYNTHESIS çalışmalar arasındaki ilişkiyi söyler (aynı sorunu farklı yöntemlerle mi ele alıyorlar, biri diğerinin eksiğini mi tamamlıyor, farklı koşullarda mı denenmişler) ve en az iki paperKey'e dayanır; WEEK_OVERVIEW da en az iki çalışmayı anar.
+- section CONTRAST: her madde "İlişki:", "Uyuşma:" ya da "Ayrışma:" ile başlar ve en az iki paperKey'e dayanır. "Uyuşma" yalnızca çalışmalar gerçekten aynı şeyi bildiriyorsa yazılır. Ortak bir sonuç yoksa yalnızca ilişki ve ayrışmaları yaz ve gapSynthesis içinde ortak sonuç kurulamadığını açıkla.
+- Araştırma boşlukları: hiçbir özette yanıtlanmayan önemli soruları uncertainties içinde "Boşluk:" ile başlayarak yaz ("... hiçbir özette ele alınmıyor").
 - Fırsatlarda mümkün olduğunca birden fazla kaynağın desteklediği fikirleri öne çıkar.
-- En fazla ${cross.evidence} evidence, ${cross.inferences} inferences, ${cross.directions} yön, ${cross.contrasts} contrasts, ${cross.academic} akademik ve ${cross.industry} sektörel fırsat; her listede en fazla ${cross.listItems} madde.`;
+- En fazla ${cross.evidence} EVIDENCE, ${cross.inferences} INFERENCE, ${cross.directions} DIRECTION, ${cross.contrasts} CONTRAST, ${cross.academic} akademik ve ${cross.industry} sektörel fırsat; her listede en fazla ${cross.listItems} madde.`;
 
 /**
  * Builds the closing Ufuk Raporu from already-analyzed research (no re-reading of papers).
@@ -272,15 +271,67 @@ export class OutlookService {
     private readonly generations: OutlookGenerationRepositoryService,
   ) {}
 
-  fingerprintFor(papers: OutlookPaper[], language: string, level: KnowledgeLevel): string {
+  /** `contract` defaults to the current one; an obsolete contract identifies its old record. */
+  fingerprintFor(
+    papers: OutlookPaper[],
+    language: string,
+    level: KnowledgeLevel,
+    contract = { promptVersion: OUTLOOK_PROMPT_VERSION, schemaVersion: OUTLOOK_SCHEMA_VERSION },
+  ): string {
     return fingerprint({
       papers: papers.map((p) => `${p.paperKey}:${p.view.analysisFingerprint}`),
       language,
       knowledgeLevel: level,
       model: this.llm.modelFor(LlmTask.OUTLOOK),
-      promptVersion: OUTLOOK_PROMPT_VERSION,
-      schemaVersion: OUTLOOK_SCHEMA_VERSION,
+      promptVersion: contract.promptVersion,
+      schemaVersion: contract.schemaVersion,
     });
+  }
+
+  /**
+   * The provider's grammar-size rejection (HTTP 400, REQUEST_REJECTED) of an OBSOLETE outlook
+   * contract for exactly these papers, if one is recorded; null otherwise. Used only to decide
+   * whether an edition blocked by that rejection may be resumed under the current contract.
+   */
+  async obsoleteGrammarRejection(
+    papers: OutlookPaper[],
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<{ fingerprint: string; promptVersion: string; errorMessage: string } | null> {
+    for (const contract of OBSOLETE_OUTLOOK_CONTRACTS) {
+      const fp = this.fingerprintFor(papers, language, level, contract);
+      const record = await this.generations.findByFingerprint(fp);
+      if (
+        record?.status === GenerationStatus.FAILED &&
+        record.errorKind === 'REQUEST_REJECTED' &&
+        GRAMMAR_TOO_LARGE.test(record.errorMessage ?? '')
+      ) {
+        return {
+          fingerprint: fp,
+          promptVersion: contract.promptVersion,
+          errorMessage: record.errorMessage!,
+        };
+      }
+    }
+    return null;
+  }
+
+  /** The current contract's stored generation for these papers (status only; read-only). */
+  async currentGeneration(papers: OutlookPaper[], language: string, level: KnowledgeLevel) {
+    const fp = this.fingerprintFor(papers, language, level);
+    const record = await this.generations.findByFingerprint(fp);
+    return {
+      fingerprint: fp,
+      status: record?.status ?? null,
+      retryable: record?.retryable ?? null,
+      errorKind: record?.errorKind ?? null,
+      errorMessage: record?.errorMessage ?? null,
+    };
+  }
+
+  /** The exact provider request for these papers (request configuration and reservation). */
+  requestFor(papers: OutlookPaper[], level: KnowledgeLevel) {
+    return outlookRequest(papers, level, this.llm.supportsEffort(LlmTask.OUTLOOK));
   }
 
   /** The claim outlives the longest bounded Claude call, so a healthy writer keeps it. */
@@ -302,7 +353,7 @@ export class OutlookService {
     const fp = this.fingerprintFor(papers, language, level);
     const stored = await this.generations.findByFingerprint(fp);
     if (stored?.status === GenerationStatus.COMPLETED) return 0;
-    return this.llm.worstCaseCostUsd(outlookRequest(papers, level));
+    return this.llm.worstCaseCostUsd(this.requestFor(papers, level));
   }
 
   async getOrCreate(
@@ -338,8 +389,8 @@ export class OutlookService {
 
     let report: OutlookReportModel;
     try {
-      const result = await this.llm.generateJson(outlookRequest(papers, level));
-      report = validateOutlook(result.data, papers, { fingerprint: fp, model: result.model });
+      const result = await this.llm.generateJson(this.requestFor(papers, level));
+      report = parseOutlookResponse(result.data, papers, { fingerprint: fp, model: result.model });
     } catch (error) {
       const failure = PublicationError.from(error);
       const recorded = await this.generations.fail(claim.record.id, claim.claimToken, failure);
@@ -398,12 +449,14 @@ export class OutlookService {
 }
 
 /** Never hand out a report stored under a different fingerprint. */
-function outlookRequest(papers: OutlookPaper[], level: KnowledgeLevel) {
+function outlookRequest(papers: OutlookPaper[], level: KnowledgeLevel, effort: boolean) {
   return {
     task: LlmTask.OUTLOOK,
     system: OUTLOOK_SYSTEM_PROMPT,
     schema: OUTLOOK_SCHEMA,
     maxTokens: 10_000,
+    // Cross-study synthesis needs some reasoning; article writing keeps its own `low` setting.
+    ...(effort ? { effort: OUTLOOK_EFFORT } : {}),
     prompt: buildOutlookPrompt(papers, level),
   };
 }
@@ -452,6 +505,104 @@ const distinct = (claims: OutlookClaim[], seen = new Set<string>()): OutlookClai
     seen.add(key);
     return true;
   });
+
+/**
+ * Deterministic normalization of the flat provider response (schema 4) into the report shape
+ * that validateOutlook checks. Strict: an unknown section or track, a claim section that must
+ * be unique appearing more than once, or a malformed item is a validation failure (retryable),
+ * never silently guessed.
+ */
+const word = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toUpperCase() : '';
+
+export function normalizeOutlookResponse(data: unknown): Obj {
+  const fail = (message: string): never => {
+    throw new PublicationError('VALIDATION_FAILED', `Outlook output invalid: ${message}`, true);
+  };
+  if (typeof data !== 'object' || data === null) fail('not an object');
+  const d = obj(data);
+  if (!Array.isArray(d.claims)) fail('claims is not a list');
+  if (!Array.isArray(d.opportunities)) fail('opportunities is not a list');
+  const bySection = new Map<string, Obj[]>(CLAIM_SECTIONS.map((s) => [s, []]));
+  (d.claims as unknown[]).map(obj).forEach((c, i) => {
+    const section = word(c.section);
+    const list = bySection.get(section);
+    if (!list) fail(`claims[${i}].section "${word(c.section).slice(0, 40)}" is not a section`);
+    list!.push(c);
+  });
+  const one = (section: string): Obj => {
+    const list = bySection.get(section)!;
+    if (list.length !== 1) fail(`${section} must appear exactly once (got ${list.length})`);
+    return { statement: list[0].statement, paperKeys: list[0].paperKeys };
+  };
+  const claimsOf = (section: string) =>
+    bySection.get(section)!.map((c) => ({ statement: c.statement, paperKeys: c.paperKeys }));
+  const academic: Obj[] = [];
+  const industry: Obj[] = [];
+  (d.opportunities as unknown[]).map(obj).forEach((o, i) => {
+    const track = word(o.track);
+    const risks = Array.isArray(o.risks) ? o.risks : [];
+    if (track === 'ACADEMIC') {
+      academic.push({
+        question: o.title,
+        hypothesis: o.rationale,
+        firstExperiment: o.firstStep,
+        metrics: o.metrics,
+        risks: risks.filter((r): r is string => typeof r === 'string').join('; '),
+        paperKeys: o.paperKeys,
+      });
+    } else if (track === 'INDUSTRY') {
+      industry.push({
+        idea: o.title,
+        need: o.rationale,
+        pilot: o.firstStep,
+        metrics: o.metrics,
+        barriers: risks,
+        maturity: word(o.maturity),
+        paperKeys: o.paperKeys,
+      });
+    } else {
+      fail(`opportunities[${i}].track "${word(o.track).slice(0, 40)}" is not a track`);
+    }
+  });
+  const gap = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
+  return {
+    synthesis: one('SYNTHESIS'),
+    weekOverview: one('WEEK_OVERVIEW'),
+    evidence: claimsOf('EVIDENCE'),
+    inferences: claimsOf('INFERENCE'),
+    contrasts: claimsOf('CONTRAST'),
+    emergingDirections: bySection.get('DIRECTION')!.map((c) => ({
+      statement: c.statement,
+      kind: word(c.kind),
+      evidenceStrength: word(c.evidenceStrength),
+      paperKeys: c.paperKeys,
+    })),
+    academicOpportunities: academic,
+    industryOpportunities: industry,
+    development: {
+      direction: d.direction,
+      uncertainties: d.uncertainties,
+      falsifiers: d.falsifiers,
+    },
+    nextStep: { action: d.nextAction, measure: d.nextMeasure },
+    insufficientEvidence: {
+      academic: gap(d.gapAcademic),
+      industry: gap(d.gapIndustry),
+      synthesis: gap(d.gapSynthesis),
+    },
+    teaser: d.teaser,
+  };
+}
+
+/** A provider response (schema 4): normalized, then the full report validation. */
+export function parseOutlookResponse(
+  data: unknown,
+  papers: OutlookPaper[],
+  meta: { fingerprint: string; model: string },
+): OutlookReportModel {
+  return validateOutlook(normalizeOutlookResponse(data), papers, meta);
+}
 
 /** Validates untrusted model output; every citation must point at a paper of this issue. */
 export function validateOutlook(
@@ -674,4 +825,44 @@ function outlookTexts(report: OutlookReportModel): string[] {
     ...report.development.uncertainties,
     report.teaser,
   ];
+}
+
+/**
+ * Size indicators of a response schema (what drives the provider's compiled grammar): object
+ * types, enums, unions, nesting depth and bytes. Reported by `outlook:trial`; not a guarantee.
+ */
+export function schemaShape(schema: unknown): {
+  bytes: number;
+  objects: number;
+  enums: number;
+  unions: number;
+  properties: number;
+  maxDepth: number;
+} {
+  const shape = {
+    bytes: JSON.stringify(schema).length,
+    objects: 0,
+    enums: 0,
+    unions: 0,
+    properties: 0,
+    maxDepth: 0,
+  };
+  const walk = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object') return;
+    const n = node as Record<string, unknown>;
+    if (n.type === 'object') {
+      shape.objects++;
+      shape.maxDepth = Math.max(shape.maxDepth, depth);
+      shape.properties += Object.keys((n.properties as object) ?? {}).length;
+    }
+    if (Array.isArray(n.enum)) shape.enums++;
+    if (Array.isArray(n.anyOf) || Array.isArray(n.oneOf)) shape.unions++;
+    for (const [key, value] of Object.entries(n)) {
+      if (key === 'enum' || key === 'required') continue;
+      if (Array.isArray(value)) value.forEach((v) => walk(v, depth + 1));
+      else walk(value, key === 'properties' ? depth : depth + 1);
+    }
+  };
+  walk(schema, 0);
+  return shape;
 }

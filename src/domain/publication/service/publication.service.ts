@@ -38,7 +38,15 @@ import {
 import { EditorialService } from './editorial.service';
 import { evidenceGaps, planEvidence } from './evidence-planner';
 import { ComposedArticle, IssueService } from './issue.service';
-import { OUTLOOK_PROMPT_VERSION, OutlookService } from './outlook.service';
+import {
+  GRAMMAR_TOO_LARGE,
+  OUTLOOK_PROMPT_VERSION,
+  OUTLOOK_SCHEMA_VERSION,
+  OutlookService,
+  schemaShape,
+} from './outlook.service';
+import { GenerationStatus } from '../model/article-variant.model';
+import { LlmTask } from '../../../service/llm/llm.types';
 import { PublicationError } from './publication-error';
 
 /** Below this, a slice of the edition's evidence budget is not worth a passage. */
@@ -49,6 +57,36 @@ const RESEARCH_WAIT_MS = 20 * 60_000;
 const RESEARCH_POLL_MS = 2_000;
 
 export type PrepareOutcome = 'READY' | 'IN_PROGRESS' | 'FAILED' | 'SKIPPED' | 'NOT_RECOVERABLE';
+
+/** What `publication:resume-outlook` would do (read-only), and why it would refuse. */
+export interface OutlookResumePlan {
+  resumable: boolean;
+  refusals: string[];
+  run: {
+    id: string;
+    status: string;
+    stage: string;
+    attempts: number;
+    retryable: boolean;
+    errorKind: string | null;
+    errorMessage: string | null;
+    resumedAt: string | null;
+  } | null;
+  papers: { paperKey: string; analysisId: string; title: string }[];
+  /** The recorded provider rejection of the obsolete contract for exactly these papers. */
+  rejected: { fingerprint: string; promptVersion: string; errorMessage: string } | null;
+  /** The current contract's stored generation for these papers (COMPLETED = reused, no call). */
+  current: {
+    fingerprint: string;
+    status: string | null;
+    retryable: boolean | null;
+    errorKind: string | null;
+    errorMessage: string | null;
+  } | null;
+  articleCallsIfExecuted: number;
+  outlookCallsIfExecuted: number;
+  budget: { remainingUsd: number; neededUsd: number } | null;
+}
 
 /** What `publication:recover` would do (read-only), and why it would refuse. */
 export interface RecoveryPlan {
@@ -438,6 +476,273 @@ export class PublicationService {
       execute,
     );
     return { ...report, analysisId: item.analysisId, title: view.title.slice(0, 200) };
+  }
+
+  /**
+   * The edition the Ufuk Raporu is written for, exactly as preparation builds it: the
+   * checkpointed selection minus omitted articles, in order, keyed P1..Pn; plus the articles not
+   * yet written (a report for an incomplete edition could cite a different paper set).
+   */
+  private async outlookEdition(run: PublicationRunModel, profile: ReaderProfileModel) {
+    const omitted = new Set((run.checkpoint.omitted ?? []).map((o) => o.analysisId));
+    const selection = (run.checkpoint.selection ?? []).filter((s) => !omitted.has(s.analysisId));
+    const language = profile.reader.language;
+    const views = await this.loadViews(
+      selection,
+      profile.topics.map((t) => t.topicKey),
+    );
+    const finished = await this.writer.findFinished(
+      run.checkpoint.variantIds ?? {},
+      selection,
+      language,
+    );
+    return {
+      language,
+      level: leadLevelOf(profile),
+      papers: selection.map((item, index) => ({
+        paperKey: `P${index + 1}`,
+        view: views.get(item.analysisId)!,
+      })),
+      unfinished: selection.filter((s) => !finished.has(s.analysisId)).map((s) => s.analysisId),
+    };
+  }
+
+  /**
+   * Read-only plan for resuming an edition blocked at OUTLOOK by the provider's grammar-size
+   * rejection of an obsolete outlook contract. Narrow on purpose: the run must be FAILED with
+   * that exact non-retryable rejection, every remaining article must already be written, the
+   * rejection must be recorded for an obsolete contract and exactly this paper set, and it must
+   * never have been resumed this way. Other HTTP 400s stay permanent.
+   */
+  async planOutlookResume(userId: string, issueDate: string): Promise<OutlookResumePlan> {
+    const plan: OutlookResumePlan = {
+      resumable: false,
+      refusals: [],
+      run: null,
+      papers: [],
+      rejected: null,
+      current: null,
+      articleCallsIfExecuted: 0,
+      outlookCallsIfExecuted: 0,
+      budget: null,
+    };
+    const refuse = (reason: string) => {
+      plan.refusals.push(reason);
+      return plan;
+    };
+    const issue = await this.issues.findByUserDate(userId, issueDate);
+    if (issue?.status === IssueStatus.READY) return refuse('The issue is READY (immutable)');
+    const run = await this.runs.findByUserDate(userId, issueDate);
+    if (!run) return refuse('No publication run for this reader and date');
+    plan.run = {
+      id: run.id,
+      status: run.status,
+      stage: run.stage,
+      attempts: run.attemptCount,
+      retryable: run.retryable,
+      errorKind: run.errorKind,
+      errorMessage: run.errorMessage?.slice(0, 500) ?? null,
+      resumedAt: run.checkpoint.outlookResume?.requestedAt ?? null,
+    };
+    if (run.status !== PublicationRunStatus.FAILED) return refuse(`The run is ${run.status}`);
+    if (run.retryable) return refuse('The failure is retryable: use publication:prepare');
+    if (run.errorKind !== 'REQUEST_REJECTED' || run.stage !== PublicationStage.OUTLOOK) {
+      return refuse(
+        `The run failed with ${run.errorKind ?? 'unknown'} at ${run.stage}, not a rejected Ufuk Raporu`,
+      );
+    }
+    if (!GRAMMAR_TOO_LARGE.test(run.errorMessage ?? '')) {
+      return refuse(
+        'The rejection is not the grammar-size rejection of the obsolete outlook schema',
+      );
+    }
+    if (run.checkpoint.outlookResume) {
+      return refuse(`Already resumed once at ${run.checkpoint.outlookResume.requestedAt}`);
+    }
+    if (!run.checkpoint.selection?.length) return refuse('No selection checkpoint');
+    const profile = await this.preferences.getForUser(userId);
+    const edition = await this.outlookEdition(run, profile);
+    plan.papers = edition.papers.map((p) => ({
+      paperKey: p.paperKey,
+      analysisId: p.view.analysisId,
+      title: p.view.title.slice(0, 160),
+    }));
+    if (edition.unfinished.length > 0) {
+      return refuse(
+        `Articles still to write (${edition.unfinished.join(', ')}): use publication:prepare`,
+      );
+    }
+    plan.rejected = await this.outlook.obsoleteGrammarRejection(
+      edition.papers,
+      edition.language,
+      edition.level,
+    );
+    if (!plan.rejected) {
+      return refuse(
+        'No recorded grammar rejection of an obsolete outlook contract for these papers',
+      );
+    }
+    plan.current = await this.outlook.currentGeneration(
+      edition.papers,
+      edition.language,
+      edition.level,
+    );
+    if (plan.current.status === GenerationStatus.FAILED && !plan.current.retryable) {
+      return refuse(
+        `The current outlook contract was also rejected permanently (${plan.current.errorKind ?? 'unknown'})`,
+      );
+    }
+    const neededUsd = await this.outlook.plannedCostUsd(
+      edition.papers,
+      edition.language,
+      edition.level,
+    );
+    const { remainingUsd } = await this.llm.budgetStatus();
+    plan.budget = { remainingUsd, neededUsd };
+    plan.outlookCallsIfExecuted = neededUsd > 0 ? 1 : 0;
+    if (neededUsd > remainingUsd) {
+      return refuse(
+        `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; the report may need up to ${neededUsd.toFixed(4)} USD`,
+      );
+    }
+    plan.resumable = true;
+    return plan;
+  }
+
+  /**
+   * Executes the plan once: a fenced claim that adds one attempt and records the audit, then the
+   * normal preparation, which reuses every written article and writes (or reuses) the Ufuk
+   * Raporu under the current contract. Budget, validation, fencing and READY immutability apply.
+   */
+  async resumeOutlook(
+    userId: string,
+    issueDate: string,
+    reason: string | null = null,
+  ): Promise<PrepareResult & { plan: OutlookResumePlan }> {
+    const plan = await this.planOutlookResume(userId, issueDate);
+    if (!plan.resumable || !plan.run || !plan.rejected) {
+      return {
+        outcome: 'NOT_RECOVERABLE',
+        issue: null,
+        run: null,
+        reason: plan.refusals.join('; '),
+        plan,
+      };
+    }
+    const claim = await this.runs.claimOutlookResume(
+      plan.run.id,
+      plan.run.attempts,
+      this.config.publication.leaseSeconds,
+      {
+        requestedAt: new Date().toISOString(),
+        reason: reason?.slice(0, 300) ?? null,
+        attemptCountBefore: plan.run.attempts,
+        rejected: plan.rejected,
+        contract: { promptVersion: OUTLOOK_PROMPT_VERSION, schemaVersion: OUTLOOK_SCHEMA_VERSION },
+      },
+    );
+    if (!claim || claim.outcome !== 'CLAIMED') {
+      return {
+        outcome: 'NOT_RECOVERABLE',
+        issue: null,
+        run: await this.runs.findById(plan.run.id),
+        reason: 'The run changed since the plan (claimed, resumed or completed meanwhile)',
+        plan,
+      };
+    }
+    this.logger.warn(
+      `Outlook resume of ${userId}/${issueDate} (attempt ${claim.run.attemptCount}): ${plan.rejected.promptVersion} was rejected by the provider; writing under ${OUTLOOK_PROMPT_VERSION}`,
+    );
+    const profile = await this.preferences.getForUser(userId);
+    return { ...(await this.runClaimed(claim.run, claim.claimToken, profile, issueDate)), plan };
+  }
+
+  /**
+   * Isolated Ufuk Raporu for an edition's written articles (`outlook:trial`): the same papers,
+   * keys and level preparation would use. Dry run: the request configuration and reservation.
+   * `execute`: ONE call through the normal outlook path, so a validated report is stored in the
+   * shared outlook cache and preparation reuses it instead of paying again. No run state changes.
+   */
+  async trialOutlook(userId: string, issueDate: string, execute: boolean) {
+    const run = await this.runs.findByUserDate(userId, issueDate);
+    if (!run?.checkpoint.selection?.length) {
+      throw new PublicationError(
+        'NO_SELECTION',
+        'No checkpointed selection for this reader/date',
+        false,
+      );
+    }
+    const profile = await this.preferences.getForUser(userId);
+    const edition = await this.outlookEdition(run, profile);
+    if (edition.unfinished.length > 0) {
+      throw new PublicationError(
+        'ARTICLES_PENDING',
+        `Articles still to write (${edition.unfinished.join(', ')}); the report would cite another set`,
+        false,
+      );
+    }
+    const request = this.outlook.requestFor(edition.papers, edition.level);
+    const report = {
+      contract: { promptVersion: OUTLOOK_PROMPT_VERSION, schemaVersion: OUTLOOK_SCHEMA_VERSION },
+      papers: edition.papers.map((p) => ({ paperKey: p.paperKey, analysisId: p.view.analysisId })),
+      model: this.llm.modelFor(LlmTask.OUTLOOK),
+      effort: request.effort ?? null,
+      maxTokens: request.maxTokens,
+      schema: schemaShape(request.schema),
+      promptBytes: Buffer.byteLength(request.prompt, 'utf8'),
+      worstCaseUsd: Number(this.llm.worstCaseCostUsd(request).toFixed(6)),
+      current: await this.outlook.currentGeneration(
+        edition.papers,
+        edition.language,
+        edition.level,
+      ),
+      executed: false,
+      result: null as Record<string, unknown> | null,
+    };
+    if (!execute) return report;
+    try {
+      const outlook = await this.outlook.getOrCreate(
+        edition.papers,
+        edition.language,
+        edition.level,
+      );
+      return {
+        ...report,
+        executed: true,
+        result: {
+          outcome: 'VALID',
+          fingerprint: outlook.fingerprint,
+          mode: outlook.mode,
+          cited: [
+            ...new Set(
+              [outlook.synthesis, ...outlook.evidence, ...(outlook.contrasts ?? [])].flatMap(
+                (c) => c.paperKeys,
+              ),
+            ),
+          ].sort(),
+          sections: {
+            evidence: outlook.evidence.length,
+            inferences: outlook.inferences.length,
+            contrasts: outlook.contrasts?.length ?? 0,
+            directions: outlook.emergingDirections?.length ?? 0,
+            academic: outlook.academicOpportunities.length,
+            industry: outlook.industryOpportunities.length,
+          },
+          storedForReuse: true,
+        },
+      };
+    } catch (error) {
+      const failure = PublicationError.from(error);
+      return {
+        ...report,
+        executed: true,
+        result: {
+          outcome: failure.kind,
+          retryable: failure.retryable,
+          error: failure.message.slice(0, 500),
+        },
+      };
+    }
   }
 
   /** The claimed run's preparation, with the shared failure handling (fencing, back-off). */
