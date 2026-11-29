@@ -14,7 +14,7 @@ import {
   OutlookGenerationRepositoryService,
 } from '../repository/outlook-generation-repository.service';
 import { PublicationRunRepositoryService } from '../repository/publication-run-repository.service';
-import { ARTICLE_PROMPT_VERSION } from './article-writing.service';
+import { ARTICLE_WRITER_VERSION } from './article-writing.service';
 import { OUTLOOK_PROMPT_VERSION } from './outlook.service';
 import { describePublicationStatus, PublicationStatusView } from './publication-status';
 
@@ -111,7 +111,7 @@ export class OperationsService {
     return {
       analyses: await this.research.listFailedAnalyses(limit),
       articleVariants: (await this.variants.listFailed(limit)).map((r) =>
-        view(r, MAX_VARIANT_ATTEMPTS, ARTICLE_PROMPT_VERSION),
+        view(r, MAX_VARIANT_ATTEMPTS, ARTICLE_WRITER_VERSION),
       ),
       outlooks: (await this.outlooks.listFailed(limit)).map((r) =>
         view(r, MAX_OUTLOOK_ATTEMPTS, OUTLOOK_PROMPT_VERSION),

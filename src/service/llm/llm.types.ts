@@ -35,6 +35,8 @@ export class LlmError extends Error {
      * may have been processed (timeouts, dropped connections).
      */
     readonly transient: { retryAfterMs: number | null } | null = null,
+    /** Usage of a response that arrived but failed (e.g. TRUNCATED); never content. */
+    readonly response: LlmResponseFacts | null = null,
   ) {
     super(message);
     this.name = 'LlmError';
@@ -67,6 +69,19 @@ export interface LlmJsonResult {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  stopReason: string | null;
+  /** Characters of visible text (never reasoning). */
+  visibleChars: number;
+}
+
+/** What a completed provider response looked like (attached to failures for diagnostics). */
+export interface LlmResponseFacts {
+  model: string;
+  maxTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  stopReason: string | null;
+  visibleChars: number;
 }
 
 export interface LlmUsageSummaryRow {

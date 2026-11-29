@@ -41,6 +41,10 @@ interface Reservation {
  * never collectively exceed LLM_DAILY_BUDGET_USD. The reservation is settled to the reported usage
  * afterwards; uncertain outcomes keep the worst case. No transaction is held across the API call.
  */
+/** Models that accept `output_config.effort` (see supportsEffort). */
+const EFFORT_MODELS =
+  /^claude-(?:opus-(?:4-[5-9]|[5-9])|sonnet-(?:4-6|[5-9])|haiku-[5-9]|fable|mythos)/;
+
 @Injectable()
 export class LlmService {
   private readonly logger = new Logger(LlmService.name);
@@ -67,6 +71,15 @@ export class LlmService {
       case LlmTask.OUTLOOK:
         return models.outlook;
     }
+  }
+
+  /**
+   * Whether the model configured for this task accepts `output_config.effort`: Claude Opus 4.5+,
+   * Sonnet 4.6+, Sonnet 5.x, Haiku 5.5, Fable and Mythos. Older models (e.g. Haiku 4.5, Sonnet
+   * 4.5) reject it, so callers only send effort when this is true.
+   */
+  supportsEffort(task: LlmTask): boolean {
+    return EFFORT_MODELS.test(this.modelFor(task));
   }
 
   /**
@@ -155,6 +168,14 @@ export class LlmService {
     const servedModel = response.model || model;
     const inputTokens = response.usage.input_tokens ?? 0;
     const outputTokens = response.usage.output_tokens ?? 0;
+    // Request limits, usage, stop reason and the length of the VISIBLE text only. Never the key,
+    // never prompt/response content, never reasoning (thinking blocks are not read here).
+    const visibleChars = response.content
+      .filter((block): block is Anthropic.TextBlock => block.type === 'text')
+      .reduce((sum, block) => sum + block.text.length, 0);
+    this.logger.log(
+      `${request.task} ${servedModel}: max_tokens=${request.maxTokens} effort=${request.effort ?? 'default'} input_tokens=${inputTokens} output_tokens=${outputTokens} stop_reason=${response.stop_reason ?? 'null'} visible_chars=${visibleChars}`,
+    );
     const costUsd = this.cost(servedModel, inputTokens, outputTokens);
     if (costUsd > reservation.reservedUsd) {
       this.logger.warn(
@@ -173,7 +194,14 @@ export class LlmService {
         outputTokens,
         costUsd,
       );
-      throw new LlmError(failure.kind, failure.message);
+      throw new LlmError(failure.kind, failure.message, null, {
+        model: servedModel,
+        maxTokens: request.maxTokens,
+        inputTokens,
+        outputTokens,
+        stopReason: response.stop_reason ?? null,
+        visibleChars,
+      });
     }
 
     const text = response.content
@@ -205,7 +233,15 @@ export class LlmService {
       outputTokens,
       costUsd,
     );
-    return { data, model: servedModel, inputTokens, outputTokens, costUsd };
+    return {
+      data,
+      model: servedModel,
+      inputTokens,
+      outputTokens,
+      costUsd,
+      stopReason: response.stop_reason ?? null,
+      visibleChars,
+    };
   }
 
   /**

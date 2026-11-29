@@ -134,6 +134,7 @@ Puanlar checkpoint'te (`publication_run.checkpoint.selection[].scores`) şeffafl
 
 | Ne | Önce | Şimdi | Etki |
 |---|---|---|---|
+| Yazı üretim ayarı | gen-1 (çaba varsayılan, 4000/2000) | **gen-2: `low` çaba, 6000 / 3500** (`article-v6+gen-2`) | İstem metni aynı; parmak izi ve çalıştırma yeniden silahlandırması yazar sürümünü kullanır. Bkz. OPERATIONS §24 |
 | Yazı promptu / şeması (sonra) | article-v5 / 3 | **article-v6 / 4** | Seçilmiş tam metin pasajları, açık olumsuz sonuç ayrımı, doğrulama geri bildirimi; parmak izi kanıtı da içerir. Ayrıntı: [EVIDENCE.md](EVIDENCE.md) |
 | Yazı promptu / şeması | article-v3 / 2 | **article-v5 / 3** | Parmak izi biçimi de içerir; v3 varyantları yeni sayılarda kullanılmaz. Makaleler okura tekrar edilmediği için pratikte ek maliyet yok |
 | Ufuk Raporu | outlook-v3 / 2 | **outlook-v4 / 3** | Yeni raporlar; checkpoint'teki eski sürüm rapor yeniden yazılır (mevcut kural) |

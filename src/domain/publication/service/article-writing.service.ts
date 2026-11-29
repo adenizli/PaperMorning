@@ -13,7 +13,7 @@ import {
   textFields,
 } from '../../../common/text/numeric-claims';
 import { LlmService } from '../../../service/llm/llm.service';
-import { LlmTask } from '../../../service/llm/llm.types';
+import { LlmError, LlmTask } from '../../../service/llm/llm.types';
 import { KnowledgeLevel } from '../../account';
 import type { EvidencePack, ResearchPaperView } from '../../research';
 import {
@@ -58,6 +58,21 @@ import {
 export const ARTICLE_PROMPT_VERSION = 'article-v6';
 
 /**
+ * Generation configuration of the article call, versioned separately from the prompt text:
+ * - gen-1 (until 2026-11-29): no effort set (Claude Sonnet 5.5 default `high`, adaptive thinking
+ *   on), max_tokens 4000 FULL / 2000 HALF. `max_tokens` caps hidden reasoning plus the visible
+ *   JSON, and production articles were cut off (TRUNCATED at 4000 and 2000 output tokens).
+ * - gen-2: explicit `low` effort where the writing model supports effort, and ceilings of 6000
+ *   FULL / 3500 HALF. The editorial word limits and the validation are unchanged.
+ * The writer version (prompt + generation config) is part of every article fingerprint and is
+ * what the publication run's version-aware re-arm compares (checkpoint.writerVersion).
+ */
+export const ARTICLE_GENERATION_CONFIG = 'gen-2';
+export const ARTICLE_WRITER_VERSION = `${ARTICLE_PROMPT_VERSION}+${ARTICLE_GENERATION_CONFIG}`;
+/** Effort for article writing: concise journalism from given material, no long reasoning. */
+export const ARTICLE_WRITING_EFFORT = 'low' as const;
+
+/**
  * Failures caused by one article's own generation: its output failed the checks
  * (VALIDATION_FAILED), was cut at its token limit (TRUNCATED), was not JSON (INVALID_OUTPUT) or
  * was refused (REFUSAL). Exhausting retries on these may omit that article. Budget, rate limits,
@@ -71,6 +86,36 @@ export const ARTICLE_LOCAL_FAILURES: ReadonlySet<string> = new Set([
   'REFUSAL',
 ]);
 export const ARTICLE_SCHEMA_VERSION = 4;
+
+/** What `article:trial` reports (request configuration, and the single call's outcome). */
+export interface ArticleTrialReport {
+  writerVersion: string;
+  fingerprint: string;
+  variantStatus: string | null;
+  model: string;
+  format: ArticleFormat;
+  knowledgeLevel: KnowledgeLevel;
+  effort: string | null;
+  maxTokens: number;
+  bytes: { system: number; prompt: number; schema: number };
+  feedbackIncluded: boolean;
+  evidenceExcerpts: number;
+  /** The reservation the budget would hold for this call. */
+  worstCaseUsd: number;
+  executed: boolean;
+  result: {
+    outcome: string;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    stopReason: string | null;
+    visibleChars: number | null;
+    costUsd: number | null;
+    bodyWords: number | null;
+    wordLimit: number;
+    validationError: string | null;
+    error?: string;
+  } | null;
+}
 
 /** Per-format editorial budget. Upper word bounds reject runaway text; nothing is padded. */
 export const FORMAT_RULES: Record<
@@ -87,7 +132,7 @@ export const FORMAT_RULES: Record<
   FULL_PAGE: {
     words: [300, 450],
     maxWords: 600,
-    maxTokens: 4000,
+    maxTokens: 6000,
     notReported: 3,
     glossary: 3,
     keyFigures: 3,
@@ -95,7 +140,7 @@ export const FORMAT_RULES: Record<
   HALF_PAGE: {
     words: [150, 220],
     maxWords: 300,
-    maxTokens: 2000,
+    maxTokens: 3500,
     notReported: 2,
     glossary: 0,
     keyFigures: 0,
@@ -262,6 +307,7 @@ export class ArticleWritingService {
       evidence: evidence?.fingerprint ?? null,
       model: this.llm.modelFor(LlmTask.ARTICLE_WRITING),
       promptVersion: ARTICLE_PROMPT_VERSION,
+      generation: ARTICLE_GENERATION_CONFIG,
       schemaVersion: ARTICLE_SCHEMA_VERSION,
     });
   }
@@ -308,6 +354,10 @@ export class ArticleWritingService {
       system: ARTICLE_SYSTEM_PROMPT,
       schema: ARTICLE_SCHEMAS[format],
       maxTokens: FORMAT_RULES[format].maxTokens,
+      // Only where the writing model accepts it; analysis and screening keep their own settings.
+      ...(this.llm.supportsEffort(LlmTask.ARTICLE_WRITING)
+        ? { effort: ARTICLE_WRITING_EFFORT }
+        : {}),
       prompt: buildArticlePrompt(view, level, format, evidence, feedback),
     };
   }
@@ -325,10 +375,7 @@ export class ArticleWritingService {
     if (existing?.status === GenerationStatus.COMPLETED) return existing;
     // Read before claiming (a claim clears the row's error): the last rejection of this article,
     // or of the same analysis/language/level under an earlier prompt version.
-    const previous =
-      existing?.status === GenerationStatus.FAILED
-        ? existing
-        : await this.variants.findLatestValidationFailure(view.analysisId, language, level);
+    const previous = await this.previousFailure(existing, view, language, level);
     const issues: ValidationIssue[] = issuesFromFailure(
       previous?.errorKind,
       previous?.errorMessage,
@@ -351,7 +398,7 @@ export class ArticleWritingService {
       coverage: evidence ? ContentCoverage.ABSTRACT_AND_EXCERPTS : view.coverage,
       publicationStatus: view.publicationStatus,
       model: this.llm.modelFor(LlmTask.ARTICLE_WRITING),
-      promptVersion: ARTICLE_PROMPT_VERSION,
+      promptVersion: ARTICLE_WRITER_VERSION,
       schemaVersion: ARTICLE_SCHEMA_VERSION,
       leaseSeconds: this.leaseSeconds(),
     });
@@ -455,6 +502,114 @@ export class ArticleWritingService {
       variant.attemptCount >= MAX_VARIANT_ATTEMPTS
       ? variant
       : null;
+  }
+
+  /** The rejection the next attempt learns from: this variant's, else the latest for the analysis. */
+  private async previousFailure(
+    existing: ArticleVariantModel | null,
+    view: ResearchPaperView,
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<{ errorKind: string | null; errorMessage: string | null } | null> {
+    return existing?.status === GenerationStatus.FAILED
+      ? existing
+      : this.variants.findLatestValidationFailure(view.analysisId, language, level);
+  }
+
+  /**
+   * Isolated single-article trial (operator `article:trial`): exactly the request the writer would
+   * send for this article now (same view, format, level, evidence and retry feedback), without a
+   * claim, a variant, an issue or any publication state. A dry run makes no call; `execute` makes
+   * ONE call through the normal budget reservation and runs the normal validation.
+   */
+  async trial(
+    view: ResearchPaperView,
+    language: string,
+    level: KnowledgeLevel,
+    format: ArticleFormat,
+    evidence: EvidencePack | null,
+    execute: boolean,
+  ): Promise<ArticleTrialReport> {
+    const fingerprint = this.fingerprintFor(view, language, level, format, evidence);
+    const existing = await this.variants.findByFingerprint(fingerprint);
+    const previous = await this.previousFailure(existing, view, language, level);
+    const feedback = feedbackSection(
+      issuesFromFailure(previous?.errorKind, previous?.errorMessage),
+      evidence !== null,
+    );
+    const request = this.request(view, level, format, evidence, feedback);
+    const report: ArticleTrialReport = {
+      writerVersion: ARTICLE_WRITER_VERSION,
+      fingerprint,
+      variantStatus: existing?.status ?? null,
+      model: this.llm.modelFor(LlmTask.ARTICLE_WRITING),
+      format,
+      knowledgeLevel: level,
+      effort: request.effort ?? null,
+      maxTokens: request.maxTokens,
+      bytes: {
+        system: Buffer.byteLength(request.system, 'utf8'),
+        prompt: Buffer.byteLength(request.prompt, 'utf8'),
+        schema: Buffer.byteLength(JSON.stringify(request.schema), 'utf8'),
+      },
+      feedbackIncluded: feedback !== null,
+      evidenceExcerpts: evidence?.excerpts.length ?? 0,
+      worstCaseUsd: Number(this.llm.worstCaseCostUsd(request).toFixed(6)),
+      executed: false,
+      result: null,
+    };
+    if (!execute) return report;
+    if (!this.llm.isAvailable()) throw new PublicationError('NOT_CONFIGURED', 'No API key', false);
+    try {
+      const result = await this.llm.generateJson(request);
+      let validation: string | null = null;
+      let words: number | null = null;
+      try {
+        const content = validateArticle(
+          result.data,
+          groundingSourcesOf(view, evidence),
+          language,
+          format,
+          evidence,
+        );
+        words = articleWordCount(content);
+      } catch (error) {
+        validation = (error as Error).message.slice(0, 500);
+      }
+      return {
+        ...report,
+        executed: true,
+        result: {
+          outcome: validation ? 'VALIDATION_FAILED' : 'VALID',
+          inputTokens: result.inputTokens,
+          outputTokens: result.outputTokens,
+          stopReason: result.stopReason,
+          visibleChars: result.visibleChars,
+          costUsd: result.costUsd,
+          bodyWords: words,
+          wordLimit: FORMAT_RULES[format].maxWords,
+          validationError: validation,
+        },
+      };
+    } catch (error) {
+      const failure = error instanceof LlmError ? error : null;
+      return {
+        ...report,
+        executed: true,
+        result: {
+          outcome: failure?.kind ?? 'UNEXPECTED',
+          inputTokens: failure?.response?.inputTokens ?? null,
+          outputTokens: failure?.response?.outputTokens ?? null,
+          stopReason: failure?.response?.stopReason ?? null,
+          visibleChars: failure?.response?.visibleChars ?? null,
+          costUsd: null,
+          bodyWords: null,
+          wordLimit: FORMAT_RULES[format].maxWords,
+          validationError: null,
+          error: (error as Error).message.slice(0, 300),
+        },
+      };
+    }
   }
 
   /** Validation issues of the latest rejected article for this analysis/language/level. */

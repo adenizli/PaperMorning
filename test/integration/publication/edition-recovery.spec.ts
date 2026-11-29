@@ -7,7 +7,7 @@ import { KnowledgeLevel, TopicPriority } from '../../../src/domain/account';
 import { formatOf } from '../../../src/domain/publication/model/publication-run.model';
 import { PublicationRunRepositoryService } from '../../../src/domain/publication/repository/publication-run-repository.service';
 import {
-  ARTICLE_PROMPT_VERSION,
+  ARTICLE_WRITER_VERSION,
   ArticleWritingService,
 } from '../../../src/domain/publication/service/article-writing.service';
 import { PublicationService } from '../../../src/domain/publication/service/publication.service';
@@ -117,7 +117,7 @@ describe('exhausted edition recovery (PostgreSQL)', () => {
       .get(ResearchQueryService)
       .getByAnalysisIds([itemB.analysisId], ['robotics']);
     for (let attempt = 3; attempt <= 5; attempt++) {
-      const claim = await runs.claim(reader, DATE, 900, 5, ARTICLE_PROMPT_VERSION, true);
+      const claim = await runs.claim(reader, DATE, 900, 5, ARTICLE_WRITER_VERSION, true);
       if (claim.outcome !== 'CLAIMED') throw new Error(`attempt ${attempt}: ${claim.outcome}`);
       const failure = await writer
         .getOrWrite(viewB, 'tr', itemB.knowledgeLevel, formatOf(itemB))
