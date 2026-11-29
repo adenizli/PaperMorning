@@ -161,6 +161,14 @@ describe('article generation gen-2 (PostgreSQL)', () => {
                                      '{omitted}', $1::jsonb)`,
       [JSON.stringify([omission])],
     );
+    const gen1Rows = () =>
+      db.query<{ id: string; status: string; attempt_count: number }[]>(
+        `SELECT id, status, attempt_count FROM article_variant
+          WHERE prompt_version = 'article-v6' ORDER BY id`,
+      );
+    const gen1Before = await gen1Rows();
+    expect(gen1Before.length).toBeGreaterThanOrEqual(2); // the lead (completed) and FineDex (failed)
+
     // With the gen-2 request FineDex now completes (the fake no longer cuts it off).
     truncateFineDex = false;
     const resumed = await service.prepareIssue(reader, DATE); // re-armed, not EXHAUSTED
@@ -182,10 +190,7 @@ describe('article generation gen-2 (PostgreSQL)', () => {
     // One new article call (FineDex, gen-2 config); the old gen-1 rows are kept.
     const retried = articleCalls().filter((c) => FINEDEX.test(promptOf(c)));
     expect(retried.at(-1)).toMatchObject({ max_tokens: 3500, output_config: { effort: 'low' } });
-    const [{ n }] = await db.query(
-      `SELECT count(*)::int AS n FROM article_variant WHERE prompt_version = 'article-v6'`,
-    );
-    expect(n).toBe(2);
+    expect(await gen1Rows()).toEqual(gen1Before); // every gen-1 row kept as it was
   });
 
   it('article:trial: exact production inputs for one article, no state written', async () => {
