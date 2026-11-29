@@ -161,9 +161,13 @@ describe('article generation gen-2 (PostgreSQL)', () => {
                                      '{omitted}', $1::jsonb)`,
       [JSON.stringify([omission])],
     );
-    expect(
-      (await service.prepareIssue(reader, DATE)).outcome, // re-armed, not EXHAUSTED
-    ).toBe('READY');
+    // With the gen-2 request FineDex now completes (the fake no longer cuts it off).
+    truncateFineDex = false;
+    const resumed = await service.prepareIssue(reader, DATE); // re-armed, not EXHAUSTED
+    expect({ outcome: resumed.outcome, reason: resumed.reason }).toEqual({
+      outcome: 'READY',
+      reason: undefined,
+    });
 
     const [run] = await db.query(`SELECT attempt_count, checkpoint FROM publication_run`);
     expect(run.attempt_count).toBe(1); // a fresh budget for the new writer version
