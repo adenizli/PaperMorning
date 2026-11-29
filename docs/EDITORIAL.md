@@ -137,6 +137,7 @@ Puanlar checkpoint'te (`publication_run.checkpoint.selection[].scores`) şeffafl
 | Yazı üretim ayarı | gen-1 (çaba varsayılan, 4000/2000) | **gen-2: `low` çaba, 6000 / 3500** (`article-v6+gen-2`) | İstem metni aynı; parmak izi ve çalıştırma yeniden silahlandırması yazar sürümünü kullanır. Bkz. OPERATIONS §24 |
 | Yazı promptu / şeması (sonra) | article-v5 / 3 | **article-v6 / 4** | Seçilmiş tam metin pasajları, açık olumsuz sonuç ayrımı, doğrulama geri bildirimi; parmak izi kanıtı da içerir. Ayrıntı: [EVIDENCE.md](EVIDENCE.md) |
 | Yazı promptu / şeması | article-v3 / 2 | **article-v5 / 3** | Parmak izi biçimi de içerir; v3 varyantları yeni sayılarda kullanılmaz. Makaleler okura tekrar edilmediği için pratikte ek maliyet yok |
+| Ufuk Raporu doğrulaması | havuz (tüm özetler birleşik) | **citation-1** | Her iddia atıf yaptığı makalelerin kendi kaynağıyla denetlenir; istem/şema/çaba değişmedi. Bkz. OPERATIONS §26 |
 | Ufuk Raporu (sonra) | outlook-v4 / 3 | **outlook-v5 / 4** | Sağlayıcı şema 3'ü gramer boyutu nedeniyle reddetti; düz şema (enum/birleşim yok), aynı rapor modeli ve denetimler, `medium` çaba. Bkz. OPERATIONS §25 |
 | Ufuk Raporu | outlook-v3 / 2 | **outlook-v4 / 3** | Yeni raporlar; checkpoint'teki eski sürüm rapor yeniden yazılır (mevcut kural) |
 | Sayı içeriği | şema 2 | **şema 3** | Yalnızca isteğe bağlı alanlar; v1/v2 sayıları aynen okunur ve dizilir |

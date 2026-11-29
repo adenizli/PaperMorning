@@ -709,3 +709,47 @@ jq '{outcome, reason, issueId, attempts, outlookResume, omitted, edition}' resum
 ```
 
 Not: 2. adım yeni sözleşmeyle de kalıcı bir red alırsa bu red kaydedilir ve `publication:resume-outlook` reddeder. Bu durumda yeni bir sürüm gerekir; kayıtlar elle değiştirilmez.
+
+## 26. Ufuk Raporu atıf farkında doğrulama (doğrulama sözleşmesi citation-1)
+
+Gerçek sağlayıcıyla yapılan outlook-v5 denemesi başarılı oldu: 15.678 girdi / 6.195 çıktı token, `end_turn`, şema 4, `medium` çaba. Ancak yerel doğrulama, P2'nin kendi özetinde açıkça yazanı aktaran bir cümleyi reddetti. Neden: bütün makalelerin özetleri birleştirilerek tek kaynak olarak denetleniyordu. İlgisiz deneysel bir makale ("results show …"), P2'nin "deneysel değil" beyanını geçersiz kılıyordu. Tersine, başka bir makalenin olumsuz beyanı ya da sayısı da yanlış bir iddiayı onaylayabiliyordu.
+
+citation-1 ile:
+
+- **İddia başına kaynak:** her iddia yalnızca atıf yaptığı (`paperKeys`) makalelerin kendi kaynağıyla denetlenir. Makaleler birleştirilmez; kapsam (yalnızca özet / tam metin) makale başına ayrı değerlendirilir.
+- **Metinde anılan makale:** metinde geçen makale kimliği ("P2 yazarları …") atıflar arasında olmalıdır. Kimlik yalnızca daraltır, yeni bir makale eklemez; atıfta olmayan ya da bilinmeyen bir kimlik doğrulama hatasıdır.
+- **Olumsuz iddialar:** bir olumsuz iddia, hakkında olduğu makalenin kendi açık beyanını ister. Birden çok makale hedefse her birinin bunu söylemesi gerekir. Atıfsız metinde (gelişme, sonraki adım, teaser, boşluklar) olumsuz iddia hiçbir kaynakla onaylanmaz. Bileşik cümlelerde her olumsuzluk ayrı değerlendirilir: desteklenen "deneysel bulgu içermiyor", yanındaki desteklenmeyen "hastalarda sınanmadı"yı onaylamaz. Bu kural yazı denetiminde de geçerlidir ve daha katıdır.
+- **Sayılar ve bildirilmeyen durumlar:** sayılar atıf yapılan (ya da anılan) makaleden gelmelidir. Atıfsız metindeki sayılar sayının herhangi bir makalesinden gelebilir. Bildirilmeyen durumlar hakkındaki çıkarımlar makale başına denetlenir.
+- **Yeniden deneme geri bildirimi:** rapor, yazılardaki sınırlı ve temizlenmiş geri bildirimi kullanır. Önceki doğrulama reddi (bu parmak izinin ya da aynı makaleler için havuz doğrulamalı outlook-v5'in reddi) bir sonraki denemeye düzeltme rehberi olarak eklenir. Zorunlu ek çağrı yoktur; bütçe rezervasyonu en büyük geri bildirimi içerir.
+- **Sürüm:** doğrulama sözleşmesi `citation-1` güncel Ufuk Raporu parmak izine girer. İstem (`outlook-v5`), sağlayıcı şeması (4) ve `medium` çaba değişmedi. Önceki sözleşmelerin parmak izleri aynen kalır: eski outlook-v4 reddinin aranması çalışır, başarısız denemelerin kayıtları korunur.
+
+Onay ve deploy sonrası (2026-11-29, okur `adenizli`):
+
+```bash
+# 1. Salt okunur: plan hâlâ devam edilebilir mi? (yazma yok, Claude yok)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  | jq '{outcome, resumable, refusals, papers, rejected: .rejected.promptVersion, current, articleCallsIfExecuted, outlookCallsIfExecuted, budget}'
+# Beklenen: resumable=true, articleCallsIfExecuted=0, rejected=outlook-v4, current.status=null (citation-1 için kayıt yok)
+
+# 2. Kuru deneme: sözleşme ve geri bildirim (Claude yok)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 \
+  | jq '{outcome, contract, feedbackIncluded, papers, effort, maxTokens, schema, worstCaseUsd, current}'
+# Beklenen: contract.validationVersion=citation-1, feedbackIncluded=true (outlook-v5 doğrulama reddinden), schema.enums=0
+
+# 3. TEK ücretli Ufuk Raporu çağrısı (onaydan sonra); geçerli rapor önbelleğe yazılır
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 --execute \
+  > outlook-trial-citation-2026-11-29.json; echo "exit=$?"
+jq '{outcome, result}' outlook-trial-citation-2026-11-29.json
+# Yalnızca result.outcome=VALID ise devam edin. Aksi halde result.error yerel doğrulamanın veya sağlayıcının yanıtıdır.
+
+# 4. Denetimli devam (Claude çağrısı yok: rapor önbellekten, yazılar yeniden kullanılır)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  --execute --reason "2026-11-29: citation-aware outlook validation (citation-1)" > resume-outlook-citation-2026-11-29.json; echo "exit=$?"
+jq '{outcome, reason, issueId, attempts, outlookResume, omitted, edition}' resume-outlook-citation-2026-11-29.json
+
+# Doğrulama (salt okunur): başarısız deneme geçmişi korunur
+"${DC[@]}" exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+  SELECT left(fingerprint, 12), status, prompt_version, error_kind, attempt_count, updated_at
+    FROM outlook_generation ORDER BY updated_at;"'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+```

@@ -42,6 +42,7 @@ import {
   GRAMMAR_TOO_LARGE,
   OUTLOOK_PROMPT_VERSION,
   OUTLOOK_SCHEMA_VERSION,
+  OUTLOOK_VALIDATION_VERSION,
   OutlookService,
   schemaShape,
 } from './outlook.service';
@@ -638,7 +639,11 @@ export class PublicationService {
         reason: reason?.slice(0, 300) ?? null,
         attemptCountBefore: plan.run.attempts,
         rejected: plan.rejected,
-        contract: { promptVersion: OUTLOOK_PROMPT_VERSION, schemaVersion: OUTLOOK_SCHEMA_VERSION },
+        contract: {
+          promptVersion: OUTLOOK_PROMPT_VERSION,
+          schemaVersion: OUTLOOK_SCHEMA_VERSION,
+          validationVersion: OUTLOOK_VALIDATION_VERSION,
+        },
       },
     );
     if (!claim || claim.outcome !== 'CLAIMED') {
@@ -681,9 +686,19 @@ export class PublicationService {
         false,
       );
     }
-    const request = this.outlook.requestFor(edition.papers, edition.level);
+    const feedback = await this.outlook.retryFeedback(
+      edition.papers,
+      edition.language,
+      edition.level,
+    );
+    const request = this.outlook.requestFor(edition.papers, edition.level, feedback);
     const report = {
-      contract: { promptVersion: OUTLOOK_PROMPT_VERSION, schemaVersion: OUTLOOK_SCHEMA_VERSION },
+      contract: {
+        promptVersion: OUTLOOK_PROMPT_VERSION,
+        schemaVersion: OUTLOOK_SCHEMA_VERSION,
+        validationVersion: OUTLOOK_VALIDATION_VERSION,
+      },
+      feedbackIncluded: feedback !== null,
       papers: edition.papers.map((p) => ({ paperKey: p.paperKey, analysisId: p.view.analysisId })),
       model: this.llm.modelFor(LlmTask.OUTLOOK),
       effort: request.effort ?? null,
