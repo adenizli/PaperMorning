@@ -96,7 +96,8 @@ export class PublicationRunRepositoryService {
     leaseSeconds: number,
     audit: Record<string, unknown>,
   ): Promise<PublicationRunClaim | null> {
-    const rows: { claim_token: string }[] = await this.repo.query(
+    // For UPDATE ... RETURNING the PostgreSQL driver returns [rows, affectedCount].
+    const result: unknown = await this.repo.query(
       `UPDATE publication_run
           SET status = 'RUNNING',
               attempt_count = attempt_count + 1,
@@ -110,9 +111,13 @@ export class PublicationRunRepositoryService {
         RETURNING claim_token`,
       [id, expectedAttemptCount, maxAttempts, leaseSeconds, JSON.stringify(audit)],
     );
-    if (rows.length === 0) return null;
+    const rows = (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result) as {
+      claim_token?: unknown;
+    }[];
+    const claimToken = rows[0]?.claim_token;
+    if (typeof claimToken !== 'string') return null;
     const run = toModel(await this.repo.findOneByOrFail({ id }));
-    return { outcome: 'CLAIMED', run, claimToken: rows[0].claim_token };
+    return { outcome: 'CLAIMED', run, claimToken };
   }
 
   /** Persists a checkpoint and extends the lease (heartbeat) while the claim is held. */
