@@ -21,6 +21,7 @@ import { PaperEvidenceService, ResearchQueryService, ResearchRunStatus } from '.
 import { KnowledgeLevel } from '../domain/account';
 import {
   ARTICLE_PROMPT_VERSION,
+  ARTICLE_WRITER_VERSION,
   ArticleWritingService,
   checkArticleText,
 } from '../domain/publication/service/article-writing.service';
@@ -44,6 +45,8 @@ import { runPdfSmoke } from './pdf-smoke';
  *   llm:usage [--date 2026-11-24]
  *   publication:prepare --user <username|email> --date 2026-11-24 [--force]  (--force: skip retry back-off only)
  *   publication:status --user <username|email> --date 2026-11-24          (read-only)
+ *   article:trial --user <u> --date <d> (--analysis <id> | --match <title>) [--execute]
+ *                       (one article, exact production inputs; dry run unless --execute)
  *   publication:recover --user <u> --date <d> [--execute [--reason "<text>"]]
  *                       (exhausted edition: dry run by default; --execute = one audited recovery)
  *   issue:preview (--issue <id> | --user <u> --date <d>) [--out <file.pdf>|-] (read-only, no Claude)
@@ -184,6 +187,26 @@ export const cliCommands: Record<string, Command> = {
         : null,
       plan: result.plan,
     };
+  },
+  // One article of an edition with its exact production inputs: dry run by default (request
+  // configuration, no call); --execute makes ONE budgeted Claude call and validates the result.
+  // Never writes a variant, an issue or publication state.
+  'article:trial': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    if (!args.analysis && !args.match) {
+      throw new UsageError('--analysis <analysisId> or --match <title text> is required');
+    }
+    const report = await app
+      .get(PublicationService)
+      .trialArticle(
+        userId,
+        date,
+        { analysisId: args.analysis, titleMatch: args.match },
+        args.execute === 'true',
+      );
+    const outcome = !report.executed ? 'OK' : report.result?.outcome === 'VALID' ? 'OK' : 'FAILED';
+    return { outcome, mode: report.executed ? 'EXECUTE' : 'DRY_RUN', ...report };
   },
   'publication:status': async (app, args) => {
     const userId = await requireUser(app, args);
@@ -466,6 +489,7 @@ export function systemCheck(config: AppConfig, enabledInServer = config.schedule
       maxTokensPerArticle: config.evidence.maxTokensPerArticle,
       maxTokensPerEdition: config.evidence.maxTokensPerEdition,
       articlePromptVersion: ARTICLE_PROMPT_VERSION,
+      articleWriterVersion: ARTICLE_WRITER_VERSION,
     },
     publicBaseUrlConfigured: Boolean(config.publication.publicBaseUrl),
   };

@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { ContentCoverage } from '../../../src/common/enum/research.enum';
 import { KnowledgeLevel, TopicPriority } from '../../../src/domain/account';
 import type { IssueContentModel } from '../../../src/domain/publication/model/issue-content.model';
-import { ARTICLE_PROMPT_VERSION } from '../../../src/domain/publication/service/article-writing.service';
+import { ARTICLE_WRITER_VERSION } from '../../../src/domain/publication/service/article-writing.service';
 import { PublicationService } from '../../../src/domain/publication/service/publication.service';
 import { DocumentFetchError } from '../../../src/service/document/document.types';
 import { syntheticPaperPdf } from '../../../src/service/document/synthetic-pdf';
@@ -383,7 +383,7 @@ describe('adaptive evidence (PostgreSQL)', () => {
     // Same selection, the finished article reused as checkpointed, one new writing call.
     expect(ready.run!.checkpoint.selection).toEqual(before.checkpoint.selection);
     expect(ready.run!.attemptCount).toBe(1); // fresh budget under the new version
-    expect(ready.run!.checkpoint.writerVersion).toBe(ARTICLE_PROMPT_VERSION);
+    expect(ready.run!.checkpoint.writerVersion).toBe(ARTICLE_WRITER_VERSION);
     expect(calls('ARTICLE') - callsBefore).toBe(1);
     const content: IssueContentModel = ready.issue!.content;
     expect(content.articles[0].provenance.variantId).toBe(finishedVariant);

@@ -631,3 +631,35 @@ jq '{outcome, reason, issueId, attempts, omitted, recovery, edition}' recover-20
 ```
 
 Kuru çalıştırma `NOT_RECOVERABLE` derse `refusals` nedenini söyler (ör. hata yazıya özgü değil, kalan sayının tam sayfa manşeti yok, bütçe yetmiyor); bu durumda `--execute` da hiçbir şey yapmaz.
+
+## 24. Yazı üretim ayarı gen-2 (article-v6+gen-2) ve tek makale denemesi
+
+Üretimdeki `TRUNCATED` hataları (FULL_PAGE 4000, HALF_PAGE 2000 çıktı token'ında) görünür metinden değil, Claude Sonnet 5.5'in varsayılan `high` çaba ile çalışan gizli düşünmesinin aynı `max_tokens` sınırını tüketmesinden kaynaklandı. gen-2:
+
+- Yazı çağrısı, model destekliyorsa `output_config.effort = "low"` gönderir. Araştırma analizi ve eleme ayarları değişmedi.
+- Çıktı tavanı FULL_PAGE 6000, HALF_PAGE 3500 token. Kelime sınırları (300–450 / 150–220, üst 600 / 300) ve doğrulama aynıdır. Bütçe rezervasyonu gönderilen isteğin kendisinden hesaplanır.
+- Her çağrı için log: `ARTICLE_WRITING <model>: max_tokens=… effort=… input_tokens=… output_tokens=… stop_reason=… visible_chars=…`. Anahtar, istem/yanıt içeriği veya düşünme metni loglanmaz.
+- Yazar sürümü `article-v6+gen-2` (istem metni `article-v6` ile aynı). Parmak izine girer; çalıştırmanın `checkpoint.writerVersion` karşılaştırması da bunu kullanır. Bu nedenle gen-1'de hakkı biten çalıştırma, mevcut sürüm farkındalıklı yeniden silahlandırma ile **bir kez** yeni deneme hakkı alır. Tamamlanmış yazılar (checkpoint), önceki çıkarmalar, kanıt kararları ve seçim korunur.
+
+Tek makale denemesi (`article:trial`): sayının checkpoint'teki seçiminden bir makaleyi, üretimdeki girdileriyle (biçim, düzey, kanıt, yeniden deneme geri bildirimi) dener. Varsayılan kuru çalıştırma Claude çağırmaz. `--execute` **bir** bütçeli çağrı yapar ve sonucu normal doğrulamadan geçirir. Varyant, sayı veya çalıştırma durumu yazılmaz (yalnızca `llm_usage` kaydı).
+
+2026-11-29, FineDex (onay ve deploy sonrası):
+
+```bash
+# 1. Kuru çalıştırma: istek ayarı ve rezervasyon (yazma yok, Claude yok)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:trial --user adenizli --date 2026-11-29 --match FineDex \
+  | jq '{outcome, analysisId, title, writerVersion, model, format, effort, maxTokens, bytes, feedbackIncluded, worstCaseUsd}'
+# Beklenen: format=HALF_PAGE, effort=low, maxTokens=3500. Birden çok eşleşme olursa --analysis <id>.
+
+# 2. Tek ücretli çağrı (onaydan sonra): durum yazmaz
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:trial --user adenizli --date 2026-11-29 --match FineDex --execute \
+  > finedex-trial.json; echo "exit=$?"
+jq '{outcome, result}' finedex-trial.json
+"${DC[@]}" logs --since 10m server 2>/dev/null | grep 'ARTICLE_WRITING' || true   # CLI logları stderr'de
+
+# 3. Sayının devamı (ücretli, onaydan sonra): mevcut sürüm farkındalıklı yeniden silahlandırma
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user adenizli --date 2026-11-29 | jq '{state, next}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user adenizli --date 2026-11-29 | jq '{outcome, reason, omitted, attempts, edition}'
+```
+
+Adım 1'de `outcome` `OK` değilse durun. Adım 2'de `result.outcome` `VALID` olmalı; `stopReason` `end_turn`, `outputTokens` 3500'ün belirgin altında olmalı.

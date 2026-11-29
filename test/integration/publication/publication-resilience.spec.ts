@@ -1,7 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import type Anthropic from '@anthropic-ai/sdk';
 import { KnowledgeLevel, TopicPriority } from '../../../src/domain/account';
-import { ARTICLE_PROMPT_VERSION } from '../../../src/domain/publication/service/article-writing.service';
+import { ARTICLE_WRITER_VERSION } from '../../../src/domain/publication/service/article-writing.service';
 import { PublicationService } from '../../../src/domain/publication/service/publication.service';
 import { PublicationRunRepositoryService } from '../../../src/domain/publication/repository/publication-run-repository.service';
 import { FakeAnthropic } from '../../support/fake-anthropic';
@@ -159,7 +159,7 @@ describe('publication resilience (PostgreSQL)', () => {
     await boot((params) => cannedArticle('Yazı', formatOfPrompt(params)));
     const user = await createReader(app, 'reader_force', topics);
     const runs = app.get(PublicationRunRepositoryService);
-    const claim = (force: boolean) => runs.claim(user, DATE, 900, 3, ARTICLE_PROMPT_VERSION, force);
+    const claim = (force: boolean) => runs.claim(user, DATE, 900, 3, ARTICLE_WRITER_VERSION, force);
     const later = new Date(Date.now() + 3_600_000);
 
     const first = await claim(false);
@@ -186,7 +186,7 @@ describe('publication resilience (PostgreSQL)', () => {
     expect((await claim(true)).outcome).toBe('EXHAUSTED'); // the attempt limit holds
 
     const other = await createReader(app, 'reader_force_permanent', topics);
-    const permanent = await runs.claim(other, DATE, 900, 3, ARTICLE_PROMPT_VERSION, false);
+    const permanent = await runs.claim(other, DATE, 900, 3, ARTICLE_WRITER_VERSION, false);
     if (permanent.outcome !== 'CLAIMED') throw new Error('not claimed');
     await runs.fail(permanent.run.id, permanent.claimToken, {
       kind: 'RESEARCH_MISSING',
@@ -194,7 +194,7 @@ describe('publication resilience (PostgreSQL)', () => {
       retryable: false,
       nextAttemptAt: null,
     });
-    expect((await runs.claim(other, DATE, 900, 3, ARTICLE_PROMPT_VERSION, true)).outcome).toBe(
+    expect((await runs.claim(other, DATE, 900, 3, ARTICLE_WRITER_VERSION, true)).outcome).toBe(
       'EXHAUSTED',
     );
   });

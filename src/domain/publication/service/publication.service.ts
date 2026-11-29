@@ -30,7 +30,11 @@ import {
   formatOf,
 } from '../model/publication-run.model';
 import { PublicationRunRepositoryService } from '../repository/publication-run-repository.service';
-import { ARTICLE_PROMPT_VERSION, ArticleWritingService } from './article-writing.service';
+import {
+  ARTICLE_WRITER_VERSION,
+  ArticleTrialReport,
+  ArticleWritingService,
+} from './article-writing.service';
 import { EditorialService } from './editorial.service';
 import { evidenceGaps, planEvidence } from './evidence-planner';
 import { ComposedArticle, IssueService } from './issue.service';
@@ -142,7 +146,7 @@ export class PublicationService {
       issueDate,
       publication.leaseSeconds,
       publication.maxPreparationAttempts,
-      ARTICLE_PROMPT_VERSION,
+      ARTICLE_WRITER_VERSION,
       options.force === true,
     );
     switch (claim.outcome) {
@@ -205,7 +209,7 @@ export class PublicationService {
       refusals.push(`The run is ${run.status}, not FAILED (use publication:status)`);
     }
     if (!run.retryable) refusals.push(`Permanent failure ${run.errorKind ?? ''}`.trim());
-    if ((run.checkpoint.writerVersion ?? '') !== ARTICLE_PROMPT_VERSION) {
+    if ((run.checkpoint.writerVersion ?? '') !== ARTICLE_WRITER_VERSION) {
       refusals.push(
         'Attempts were used under an older article version: publication:prepare re-arms it',
       );
@@ -379,6 +383,61 @@ export class PublicationService {
     );
     const profile = await this.preferences.getForUser(userId);
     return { ...(await this.runClaimed(claim.run, claim.claimToken, profile, issueDate)), plan };
+  }
+
+  /**
+   * Isolated trial of ONE selected article of a reader/day edition (`article:trial`): the article
+   * is found in the run's checkpointed selection (by analysis id or a title substring) and tried
+   * with exactly its production inputs (format, level, evidence, retry feedback). No run claim, no
+   * variant, no issue; `execute` makes a single budgeted call.
+   */
+  async trialArticle(
+    userId: string,
+    issueDate: string,
+    target: { analysisId?: string; titleMatch?: string },
+    execute: boolean,
+  ): Promise<ArticleTrialReport & { analysisId: string; title: string }> {
+    const run = await this.runs.findByUserDate(userId, issueDate);
+    const selection = run?.checkpoint.selection ?? [];
+    if (selection.length === 0) {
+      throw new PublicationError(
+        'NO_SELECTION',
+        'No checkpointed selection for this reader/date',
+        false,
+      );
+    }
+    const profile = await this.preferences.getForUser(userId);
+    const views = await this.loadViews(
+      selection,
+      profile.topics.map((t) => t.topicKey),
+    );
+    const needle = target.titleMatch?.toLocaleLowerCase();
+    const matches = selection.filter((item) =>
+      target.analysisId
+        ? item.analysisId === target.analysisId
+        : views
+            .get(item.analysisId)!
+            .title.toLocaleLowerCase()
+            .includes(needle ?? '\u0000'),
+    );
+    if (matches.length !== 1) {
+      throw new PublicationError(
+        'NO_UNIQUE_ARTICLE',
+        `${matches.length} selected articles match; use --analysis <id>`,
+        false,
+      );
+    }
+    const item = matches[0];
+    const view = views.get(item.analysisId)!;
+    const report = await this.writer.trial(
+      view,
+      profile.reader.language,
+      item.knowledgeLevel,
+      formatOf(item),
+      run!.checkpoint.evidence?.[item.analysisId]?.pack ?? null,
+      execute,
+    );
+    return { ...report, analysisId: item.analysisId, title: view.title.slice(0, 200) };
   }
 
   /** The claimed run's preparation, with the shared failure handling (fencing, back-off). */

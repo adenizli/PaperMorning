@@ -1,4 +1,4 @@
-import { ARTICLE_PROMPT_VERSION } from './article-writing.service';
+import { ARTICLE_WRITER_VERSION } from './article-writing.service';
 import { DeliveryStatus, EmailDeliveryModel } from '../model/email-delivery.model';
 import { IssueModel, IssueStatus } from '../model/issue.model';
 import { PublicationRunModel, PublicationRunStatus } from '../model/publication-run.model';
@@ -132,7 +132,7 @@ export function describePublicationStatus(params: {
     };
   }
   // A run exhausted under an older article prompt version is re-armed once by the next claim.
-  const rearmed = (run.checkpoint.writerVersion ?? '') !== ARTICLE_PROMPT_VERSION;
+  const rearmed = (run.checkpoint.writerVersion ?? '') !== ARTICLE_WRITER_VERSION;
   if (run.attemptCount >= maxAttempts && !rearmed) {
     return {
       ...view,
@@ -163,7 +163,7 @@ export function describePublicationStatus(params: {
       at: null,
       reason:
         run.attemptCount >= maxAttempts
-          ? `Retry eligible: attempts were used under ${run.checkpoint.writerVersion ?? 'an earlier article version'}; ${ARTICLE_PROMPT_VERSION} starts a fresh attempt budget (checkpoint kept)`
+          ? `Retry eligible: attempts were used under ${run.checkpoint.writerVersion ?? 'an earlier article version'}; ${ARTICLE_WRITER_VERSION} starts a fresh attempt budget (checkpoint kept)`
           : `Retry eligible (attempt ${run.attemptCount + 1}/${maxAttempts})`,
     },
   };
