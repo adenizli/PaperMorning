@@ -77,11 +77,13 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
     expect(empty).toEqual([]);
     // Nothing substantive clipped or dropped, nothing duplicated by the fallback.
     const text = norm(doc.pageTexts.map(body).join(' '));
-    // Whole, or (a list item split beside a parallel column at a page break) its beginning and
-    // its end: either way nothing is clipped or dropped.
-    const missing = substantive(content).filter(
-      (t) => !text.includes(t) && !(text.includes(t.slice(0, 60)) && text.includes(t.slice(-60))),
-    );
+    // Whole, or, for an item beside a parallel column at a page break, in exactly two pieces split
+    // at a line wrap (a space): either way nothing is clipped or dropped.
+    const splitAtWrap = (t: string) =>
+      [...t.matchAll(/ /g)].some(
+        (m) => text.includes(t.slice(0, m.index)) && text.includes(t.slice(m.index + 1)),
+      );
+    const missing = substantive(content).filter((t) => !text.includes(t) && !splitAtWrap(t));
     expect(missing).toEqual([]);
     for (const slot of layout.slots) expect(slot.zoom).toBeGreaterThanOrEqual(MIN_SLOT_ZOOM);
     return { doc, layout, text };
