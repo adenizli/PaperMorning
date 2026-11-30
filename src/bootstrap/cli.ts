@@ -51,6 +51,8 @@ import { runPdfSmoke } from './pdf-smoke';
  *                       (exhausted edition: dry run by default; --execute = one audited recovery)
  *   publication:resume-outlook --user <u> --date <d> [--execute [--reason "<text>"]]
  *                       (OUTLOOK blocked by the obsolete-schema grammar rejection; dry run by default)
+ *   publication:resume-render --user <u> --date <d> [--execute --reason "<text>"]
+ *                       (FROZEN issue whose PDF failed: preflight dry run; render-only, no model call)
  *   outlook:trial --user <u> --date <d> [--execute]   (one Ufuk Raporu attempt: generation + at most one
  *                       targeted repair, or a repair of the stored draft; result reused by prepare)
  *   outlook:drafts --user <u> --date <d>              (read-only: generation, drafts, diagnostics, plan)
@@ -248,6 +250,42 @@ export const cliCommands: Record<string, Command> = {
             analysisId: a.provenance.analysisId,
           }))
         : null,
+      plan: result.plan,
+    };
+  },
+  // FROZEN issue whose PDF failed to render: dry run by default (a real preflight render, nothing
+  // stored, no model call); --execute --reason "<text>" = one audited render-only recovery.
+  'publication:resume-render': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    const service = app.get(PublicationService);
+    if (args.execute !== 'true') {
+      const plan = await service.planRenderResume(userId, date);
+      return {
+        outcome: plan.alreadyReady ? 'READY' : plan.recoverable ? 'OK' : 'NOT_RECOVERABLE',
+        mode: 'DRY_RUN',
+        databaseWrites: 0,
+        ...plan,
+      };
+    }
+    const reason = args.reason?.trim();
+    if (!reason || reason === 'true') {
+      throw new UsageError('--execute requires --reason "<why this render recovery is run>"');
+    }
+    const result = await service.resumeRender(userId, date, reason);
+    return {
+      outcome: result.outcome,
+      mode: 'EXECUTE',
+      reason: result.reason ?? null,
+      issueId: result.issue?.id ?? null,
+      issueStatus: result.issue?.status ?? null,
+      contentHash: result.issue?.contentHash ?? null,
+      pdfSha256: result.issue?.pdfSha256 ?? null,
+      attempts: result.run?.attemptCount ?? null,
+      renderRecoveries: result.run?.checkpoint.renderRecoveries ?? [],
+      articleCalls: 0,
+      outlookCalls: 0,
+      llmCalls: 0,
       plan: result.plan,
     };
   },

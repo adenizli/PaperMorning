@@ -25,6 +25,7 @@ import {
   PublicationRunModel,
   PublicationRunStatus,
   RecoveryAudit,
+  RenderRecoveryAudit,
   PublicationStage,
   SelectedArticle,
   formatOf,
@@ -52,6 +53,7 @@ import {
 } from './outlook.service';
 import { OUTLOOK_VALIDATOR_REVISION } from './outlook-diagnostics';
 import { OUTLOOK_REPAIR_VERSION } from './outlook-repair';
+import { ISSUE_TEMPLATE_VERSION } from '../../../service/pdf/issue-html.template';
 import { MAX_OUTLOOK_ATTEMPTS } from '../repository/outlook-generation-repository.service';
 import type { OutlookDraftRecord } from '../repository/outlook-draft-repository.service';
 import { LlmTask } from '../../../service/llm/llm.types';
@@ -99,6 +101,51 @@ export interface OutlookResumePlan {
   /** Upper bound: a generation and at most one targeted repair (0 for a reusable report). */
   outlookCallsIfExecuted: number;
   budget: { remainingUsd: number; neededUsd: number } | null;
+}
+
+/** Render-only recoveries per publication run (each audited; never reset). */
+export const MAX_RENDER_RECOVERIES = 2;
+
+/** What `publication:resume-render` would do (read-only), and why it would refuse. */
+export interface RenderResumePlan {
+  recoverable: boolean;
+  /** The issue is READY: nothing to do (idempotent). */
+  alreadyReady: boolean;
+  refusals: string[];
+  issue: {
+    id: string;
+    status: string;
+    issueNumber: number;
+    contentHash: string;
+    pdfSha256: string | null;
+  } | null;
+  run: {
+    id: string;
+    status: string;
+    stage: string;
+    attempts: number;
+    maxAttempts: number;
+    retryable: boolean;
+    errorKind: string | null;
+    errorMessage: string | null;
+    renderRecoveries: number;
+    maxRenderRecoveries: number;
+  } | null;
+  templateVersion: string;
+  /** Preflight render of the frozen snapshot with the current template (nothing stored). */
+  preflight: {
+    outcome: 'OK' | 'FAILED';
+    pages: number | null;
+    bytes: number;
+    promoted: string[];
+    flowing: string[];
+    slots: { key: string; kind: string; zoom: number }[];
+    durationMs: number;
+    error: string | null;
+  } | null;
+  articleCalls: 0;
+  outlookCalls: 0;
+  llmCalls: 0;
 }
 
 /** What `publication:recover` would do (read-only), and why it would refuse. */
@@ -676,6 +723,230 @@ export class PublicationService {
     );
     const profile = await this.preferences.getForUser(userId);
     return { ...(await this.runClaimed(claim.run, claim.claimToken, profile, issueDate)), plan };
+  }
+
+  /**
+   * Read-only plan for finishing an edition whose frozen snapshot failed to render
+   * (`publication:resume-render`). Eligible only with an existing FROZEN issue, its run FAILED at
+   * RENDERING with PDF_RENDER_FAILED, no active run or render lease, fewer than
+   * MAX_RENDER_RECOVERIES earlier recoveries, and a successful preflight render of that exact
+   * snapshot with the current template (nothing stored). Never calls a model, never touches
+   * research, articles, evidence or the Ufuk Raporu.
+   */
+  async planRenderResume(userId: string, issueDate: string): Promise<RenderResumePlan> {
+    const plan: RenderResumePlan = {
+      recoverable: false,
+      alreadyReady: false,
+      refusals: [],
+      issue: null,
+      run: null,
+      templateVersion: ISSUE_TEMPLATE_VERSION,
+      preflight: null,
+      articleCalls: 0,
+      outlookCalls: 0,
+      llmCalls: 0,
+    };
+    const refuse = (reason: string) => {
+      plan.refusals.push(reason);
+      return plan;
+    };
+    const issue = await this.issues.findByUserDate(userId, issueDate);
+    if (issue) {
+      plan.issue = {
+        id: issue.id,
+        status: issue.status,
+        issueNumber: issue.content.issueNumber,
+        contentHash: issue.contentHash,
+        pdfSha256: issue.pdfSha256,
+      };
+    }
+    const run = await this.runs.findByUserDate(userId, issueDate);
+    if (run) {
+      plan.run = {
+        id: run.id,
+        status: run.status,
+        stage: run.stage,
+        attempts: run.attemptCount,
+        maxAttempts: this.config.publication.maxPreparationAttempts,
+        retryable: run.retryable,
+        errorKind: run.errorKind,
+        errorMessage: run.errorMessage?.slice(0, 500) ?? null,
+        renderRecoveries: run.checkpoint.renderRecoveries?.length ?? 0,
+        maxRenderRecoveries: MAX_RENDER_RECOVERIES,
+      };
+    }
+    if (!issue) return refuse('No issue for this reader and date');
+    if (issue.status === IssueStatus.READY) {
+      plan.alreadyReady = true;
+      return refuse('The issue is READY (immutable): nothing to render');
+    }
+    if (!run) return refuse('No publication run for this reader and date');
+    if (run.status !== PublicationRunStatus.FAILED) return refuse(`The run is ${run.status}`);
+    if (run.stage !== PublicationStage.RENDERING || run.errorKind !== 'PDF_RENDER_FAILED') {
+      return refuse(
+        `The run failed with ${run.errorKind ?? 'unknown'} at ${run.stage}, not PDF_RENDER_FAILED at RENDERING`,
+      );
+    }
+    const recoveries = run.checkpoint.renderRecoveries?.length ?? 0;
+    if (recoveries >= MAX_RENDER_RECOVERIES) {
+      return refuse(`Render recovery already used ${recoveries}/${MAX_RENDER_RECOVERIES} times`);
+    }
+    if (await this.issues.hasActiveRenderLease(issue.id)) {
+      return refuse('Another worker holds the render lease of this issue');
+    }
+    try {
+      const preflight = await this.issues.preflightRender(issue);
+      plan.preflight = {
+        outcome: 'OK',
+        pages: preflight.pages,
+        bytes: preflight.bytes,
+        promoted: preflight.layout?.promoted ?? [],
+        flowing: preflight.layout?.flowing ?? [],
+        slots: preflight.layout?.slots ?? [],
+        durationMs: preflight.durationMs,
+        error: null,
+      };
+    } catch (error) {
+      plan.preflight = {
+        outcome: 'FAILED',
+        pages: null,
+        bytes: 0,
+        promoted: [],
+        flowing: [],
+        slots: [],
+        durationMs: 0,
+        error: (error as Error).message.slice(0, 500),
+      };
+      return refuse(`Render preflight failed: ${(error as Error).message.slice(0, 300)}`);
+    }
+    plan.recoverable = true;
+    return plan;
+  }
+
+  /**
+   * Finishes the frozen snapshot once: a fenced claim of exactly the planned run state (adds one
+   * attempt and appends the audit, keeping earlier audits and the recovered failure), then the
+   * existing IssueService render, storage verification and READY finalization. Issue id, content
+   * hash, issue number, variants, omissions and the Ufuk Raporu are untouched. A READY issue is
+   * returned as is (idempotent).
+   */
+  async resumeRender(
+    userId: string,
+    issueDate: string,
+    reason: string,
+  ): Promise<PrepareResult & { plan: RenderResumePlan }> {
+    const plan = await this.planRenderResume(userId, issueDate);
+    if (plan.alreadyReady) {
+      return {
+        outcome: 'READY',
+        issue: await this.issues.findByUserDate(userId, issueDate),
+        run: await this.runs.findByUserDate(userId, issueDate),
+        reason: 'Already READY; nothing changed',
+        plan,
+      };
+    }
+    if (!plan.recoverable || !plan.run || !plan.issue || !plan.preflight) {
+      return {
+        outcome: 'NOT_RECOVERABLE',
+        issue: null,
+        run: null,
+        reason: plan.refusals.join('; '),
+        plan,
+      };
+    }
+    const audit: RenderRecoveryAudit = {
+      requestedAt: new Date().toISOString(),
+      reason: reason.slice(0, 300),
+      attemptCountBefore: plan.run.attempts,
+      failure: {
+        stage: plan.run.stage,
+        errorKind: plan.run.errorKind,
+        errorMessage: plan.run.errorMessage,
+      },
+      templateVersion: ISSUE_TEMPLATE_VERSION,
+      issue: {
+        id: plan.issue.id,
+        issueNumber: plan.issue.issueNumber,
+        contentHash: plan.issue.contentHash,
+      },
+      preflight: {
+        pages: plan.preflight.pages,
+        promoted: plan.preflight.promoted,
+        flowing: plan.preflight.flowing,
+      },
+    };
+    const claim = await this.runs.claimRenderRecovery(
+      plan.run.id,
+      { attemptCount: plan.run.attempts, recoveries: plan.run.renderRecoveries },
+      MAX_RENDER_RECOVERIES,
+      this.config.publication.leaseSeconds,
+      audit as unknown as Record<string, unknown>,
+    );
+    if (!claim || claim.outcome !== 'CLAIMED') {
+      return {
+        outcome: 'NOT_RECOVERABLE',
+        issue: null,
+        run: await this.runs.findById(plan.run.id),
+        reason: 'The run changed since the plan (claimed, recovered or completed meanwhile)',
+        plan,
+      };
+    }
+    this.logger.warn(
+      `Render recovery of ${userId}/${issueDate} (issue ${plan.issue.id}, attempt ${claim.run.attemptCount}, ${ISSUE_TEMPLATE_VERSION}): ${audit.reason}`,
+    );
+    const lease = new RunLease(
+      claim.run.id,
+      claim.claimToken,
+      this.config.publication.leaseSeconds,
+      this.runs,
+    );
+    try {
+      const frozen = await this.issues.findByUserDate(userId, issueDate);
+      if (!frozen || frozen.id !== plan.issue.id || frozen.contentHash !== plan.issue.contentHash) {
+        throw new PublicationError(
+          'ISSUE_CHANGED',
+          'The frozen issue changed since the plan',
+          false,
+        );
+      }
+      const issue = await this.issues.finishFrozen(frozen);
+      return { outcome: 'READY', issue, run: await lease.complete(issue.id), plan };
+    } catch (error) {
+      if (error instanceof ClaimLostError) {
+        const issue = await this.issues.findByUserDate(userId, issueDate);
+        const current = await this.runs.findById(claim.run.id);
+        if (issue?.status === IssueStatus.READY)
+          return { outcome: 'READY', issue, run: current, plan };
+        return { outcome: 'IN_PROGRESS', issue: null, run: current, reason: 'Taken over', plan };
+      }
+      const failure = PublicationError.from(error);
+      this.logger.warn(
+        `Render recovery of ${userId}/${issueDate} failed: ${failure.kind}: ${failure.message}`,
+      );
+      // Stays a permanent RENDERING failure: only another audited, bounded recovery continues it
+      // (never the full preparation, which would refresh research).
+      let failed: PublicationRunModel | null;
+      try {
+        failed = await lease.fail({
+          kind: failure.kind,
+          message: failure.message,
+          retryable: false,
+          nextAttemptAt: null,
+        });
+      } catch (failError) {
+        if (!(failError instanceof ClaimLostError)) throw failError;
+        failed = await this.runs.findById(claim.run.id);
+      }
+      return {
+        outcome: 'FAILED',
+        issue: null,
+        run: failed,
+        reason: `${failure.kind}: ${failure.message}`,
+        plan,
+      };
+    } finally {
+      lease.stop();
+    }
   }
 
   /** The written edition an isolated Ufuk Raporu run is for (trial, drafts, repair). */

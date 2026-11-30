@@ -50,7 +50,7 @@ PaperMorning, okurun araştırma alanlarında **bu hafta ne olduğunu** yaklaş�
                  │ ön sayfa deterministik kurulur     │  + Ufuk Raporu; eski alanlar da dolu
                  └─────────────────┬─────────────────┘
                                    ▼
-        A4 PDF (issue-print-v5, onaylı editoryal tasarım)  ·  web/API  ·  e-posta (SMTP)
+        A4 PDF (issue-print-v6, onaylı editoryal tasarım)  ·  web/API  ·  e-posta (SMTP)
 ```
 
 Ek Claude çağrısı yoktur: makale başına bir yazı çağrısı ve sayı başına bir Ufuk Raporu çağrısı (önceki gibi). Ön sayfa, seçilmiş makalelerin kendi alanlarından kurulur.
@@ -142,6 +142,7 @@ Puanlar checkpoint'te (`publication_run.checkpoint.selection[].scores`) şeffafl
 | Ufuk Raporu (sonra) | outlook-v4 / 3 | **outlook-v5 / 4** | Sağlayıcı şema 3'ü gramer boyutu nedeniyle reddetti; düz şema (enum/birleşim yok), aynı rapor modeli ve denetimler, `medium` çaba. Bkz. OPERATIONS §25 |
 | Ufuk Raporu | outlook-v3 / 2 | **outlook-v4 / 3** | Yeni raporlar; checkpoint'teki eski sürüm rapor yeniden yazılır (mevcut kural) |
 | Sayı içeriği | şema 2 | **şema 3** | Yalnızca isteğe bağlı alanlar; v1/v2 sayıları aynen okunur ve dizilir |
+| PDF şablonu (sonra) | issue-print-v5 | **issue-print-v6** | Kaynak üstverisinin baskı sınırları (başlık, yazarlar, yayın yeri, görünen URL, incelenen bölümler; kısaltma işaretli, bağlantılar tam); sığmayan yarım sayfa kendi sayfasına, tam sayfa/kapak sonraki sayfalara devam eder; okunabilir alt sınır (%76) değişmedi. Bkz. OPERATIONS §28 |
 | PDF şablonu | issue-print-v3 | **issue-print-v5** | Biçimli makaleler fiziksel A4 dilimlerinde akan paragraflar, "Rakamlarla" kutusu, "Kanıtın sınırları", "Yükselen yönler"; v1/v2 sayıları akış düzeniyle |
 | Analiz promptu | değişmedi | değişmedi | Önbellekteki bilimsel analizler korunur, yeniden ödenmez |
 

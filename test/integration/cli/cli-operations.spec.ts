@@ -79,7 +79,7 @@ describe('operator CLI (PostgreSQL)', () => {
       outcome: 'OK',
       exitCode: 0,
       issueStatus: 'READY',
-      template: 'issue-print-v5',
+      template: 'issue-print-v6',
       claudeCalls: 0,
       published: { verifiedUnchanged: true },
     });

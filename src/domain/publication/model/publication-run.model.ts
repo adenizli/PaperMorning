@@ -118,6 +118,12 @@ export interface PublicationCheckpoint {
     rejected: { promptVersion: string; fingerprint: string; errorMessage: string };
     contract: { promptVersion: string; schemaVersion: number; validationVersion?: string };
   };
+  /**
+   * Audits of render-only recoveries (`publication:resume-render`), oldest first, append-only and
+   * bounded (MAX_RENDER_RECOVERIES). Each keeps the failure it recovered from, since completing
+   * the run clears the run's error fields.
+   */
+  renderRecoveries?: RenderRecoveryAudit[];
   /** Per analysisId; absent in checkpoints written before article-v6 (planned on resume). */
   evidence?: Record<string, EvidenceDecision>;
   /**
@@ -146,4 +152,17 @@ export interface PublicationRunModel {
   startedAt: Date;
   completedAt: Date | null;
   updatedAt: Date;
+}
+
+/** One audited render-only recovery of a FROZEN issue (no generation of any kind). */
+export interface RenderRecoveryAudit {
+  requestedAt: string;
+  reason: string;
+  attemptCountBefore: number;
+  /** The failure being recovered from, as recorded on the run. */
+  failure: { stage: string; errorKind: string | null; errorMessage: string | null };
+  templateVersion: string;
+  issue: { id: string; issueNumber: number; contentHash: string };
+  /** The successful render preflight that made the recovery eligible. */
+  preflight: { pages: number | null; promoted: string[]; flowing: string[] };
 }

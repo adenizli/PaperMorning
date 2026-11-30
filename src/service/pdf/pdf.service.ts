@@ -5,9 +5,22 @@ import { chromium, type Browser } from 'playwright';
 import { AppConfig } from '../../config/app.config';
 import type { IssueContentModel } from '../../domain/publication/model/issue-content.model';
 import { escapeHtml } from '../../common/text/escape-html';
-import { ISSUE_TEMPLATE_VERSION, RenderIssueOptions, renderIssueHtml } from './issue-html.template';
+import {
+  ISSUE_TEMPLATE_VERSION,
+  PrintLayout,
+  RenderIssueOptions,
+  renderIssueHtml,
+} from './issue-html.template';
 import { headingTexts, repairOutlineTitles } from './pdf-outline';
-import { PdfRenderer, PdfRenderError } from './pdf-renderer';
+import { PdfRenderer, PdfRenderError, PrintLayoutReport } from './pdf-renderer';
+
+/**
+ * Readable typography floor of a fixed print slot (body 10pt -> 7.6pt): the issue-print-v5 value kept by v6,
+ * never lowered. Content that does not fit at this zoom gets a layout fallback instead.
+ */
+export const MIN_SLOT_ZOOM = 76;
+/** half -> promoted -> flowing: three measuring passes always settle; one spare. */
+const MAX_LAYOUT_PASSES = 4;
 
 const footer = (label: string) =>
   `<div style="width:100%;font-size:8px;color:#666;text-align:center;font-family:'Noto Sans','DejaVu Sans',Helvetica,Arial,sans-serif">
@@ -31,6 +44,19 @@ export class PdfService implements PdfRenderer, OnModuleInit {
   }
 
   async render(content: IssueContentModel, options: RenderIssueOptions = {}): Promise<Buffer> {
+    return (await this.renderWithLayout(content, options)).pdf;
+  }
+
+  /**
+   * Renders with the deterministic print fallbacks: every fixed slot is fitted down to
+   * MIN_SLOT_ZOOM; a half page that still overflows is promoted to its own page, a full page or
+   * the cover continues onto further pages; then the document is measured again. Nothing is
+   * clipped, hidden or dropped.
+   */
+  async renderWithLayout(
+    content: IssueContentModel,
+    options: RenderIssueOptions = {},
+  ): Promise<{ pdf: Buffer; layout: PrintLayoutReport }> {
     const size = Buffer.byteLength(JSON.stringify(content));
     if (size > this.config.pdf.maxSnapshotBytes) {
       throw new PdfRenderError(
@@ -41,14 +67,32 @@ export class PdfService implements PdfRenderer, OnModuleInit {
     const footerLabel = options.preview
       ? 'QA ÖNİZLEMESİ — yayımlanmış sayı değildir'
       : 'PaperMorning';
-    return this.renderHtml(renderIssueHtml(content, options), footerLabel);
+    const result = await this.renderLaidOut(
+      (layout) => renderIssueHtml(content, { ...options, layout }),
+      footerLabel,
+    );
+    const { layout } = result;
+    if (layout.promoted.length || layout.flowing.length) {
+      this.logger.log(
+        `PDF layout ${layout.template}: promoted=[${layout.promoted.join(',')}] flowing=[${layout.flowing.join(',')}] pages=${layout.pages} passes=${layout.passes}`,
+      );
+    }
+    return result;
   }
 
   /** Exposed for tests of the isolation guarantees; production callers use render(). */
   async renderHtml(html: string, footerLabel = 'PaperMorning'): Promise<Buffer> {
+    return (await this.renderLaidOut(() => html, footerLabel)).pdf;
+  }
+
+  private async renderLaidOut(
+    htmlFor: (layout: PrintLayout) => string,
+    footerLabel: string,
+  ): Promise<{ pdf: Buffer; layout: PrintLayoutReport }> {
     await this.acquire();
     const { timeoutMs } = this.config.pdf;
     let browser: Browser | undefined;
+    let html = '';
     let timer: NodeJS.Timeout | undefined;
 
     const work = (async () => {
@@ -65,30 +109,51 @@ export class PdfService implements PdfRenderer, OnModuleInit {
       });
       await context.route('**/*', (route) => route.abort('blockedbyclient'));
       const page = await context.newPage();
-      await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs });
       await page.emulateMedia({ media: 'print' });
-      // The document stays script-disabled. Playwright measures trusted template slots after
-      // fonts resolve, then fits up to a readable lower bound without clipping source text.
-      const unfit = await page.evaluate(async () => {
-        await document.fonts.ready;
-        for (const slot of Array.from(document.querySelectorAll<HTMLElement>('.print-slot'))) {
-          const content = slot.querySelector<HTMLElement>('.slot-content')!;
-          const style = getComputedStyle(slot);
-          const available =
-            slot.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-          let zoom = 100;
-          while (content.getBoundingClientRect().height > available && zoom > 76) {
-            zoom -= 2;
-            content.style.zoom = `${zoom}%`;
-          }
-          if (content.getBoundingClientRect().height > available) {
-            return slot.querySelector('article')?.id ?? 'cover';
-          }
+      const layout: PrintLayout = { promoted: [], flowing: [] };
+      let slots: { key: string; kind: string; zoom: number; fits: boolean }[] = [];
+      let passes = 0;
+      for (;;) {
+        html = htmlFor(layout);
+        await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs });
+        passes++;
+        // The document stays script-disabled. Playwright measures the trusted template's fixed
+        // slots after fonts resolve and fits each down to the readable floor, never clipping.
+        slots = await page.evaluate(async (minZoom) => {
+          await document.fonts.ready;
+          return Array.from(document.querySelectorAll<HTMLElement>('.print-slot')).map((slot) => {
+            const content = slot.querySelector<HTMLElement>('.slot-content')!;
+            const style = getComputedStyle(slot);
+            const available =
+              slot.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+            let zoom = 100;
+            while (content.getBoundingClientRect().height > available && zoom > minZoom) {
+              zoom -= 2;
+              content.style.zoom = `${zoom}%`;
+            }
+            return {
+              key: slot.dataset.slot ?? 'cover',
+              kind: slot.dataset.kind ?? 'full',
+              zoom,
+              fits: content.getBoundingClientRect().height <= available,
+            };
+          });
+        }, MIN_SLOT_ZOOM);
+        const unfit = slots.filter((s) => !s.fits);
+        if (unfit.length === 0) break;
+        if (passes >= MAX_LAYOUT_PASSES) {
+          throw new PdfRenderError(
+            `Content cannot fit its print slot: ${unfit.map((s) => s.key).join(', ')}`,
+            false,
+          );
         }
-        return null;
-      });
-      if (unfit) throw new PdfRenderError(`Content cannot fit its print slot: ${unfit}`, false);
-      return page.pdf({
+        // Deterministic fallback: half -> its own page; anything else -> continuation pages.
+        for (const slot of unfit) {
+          if (slot.kind === 'half') layout.promoted.push(slot.key);
+          else layout.flowing.push(slot.key);
+        }
+      }
+      const pdf = await page.pdf({
         format: 'A4',
         printBackground: true,
         preferCSSPageSize: true,
@@ -98,6 +163,17 @@ export class PdfService implements PdfRenderer, OnModuleInit {
         tagged: true,
         outline: true,
       });
+      return {
+        pdf,
+        layout: {
+          template: ISSUE_TEMPLATE_VERSION,
+          promoted: layout.promoted,
+          flowing: layout.flowing,
+          slots: slots.map(({ key, kind, zoom }) => ({ key, kind, zoom })),
+          passes,
+          pages: countPages(pdf),
+        },
+      };
     })();
 
     // Cleanup follows the work itself, not the caller: a browser that finishes launching after a
@@ -119,13 +195,13 @@ export class PdfService implements PdfRenderer, OnModuleInit {
           timeoutMs,
         );
       });
-      const pdf = await Promise.race([work, timeout]);
+      const { pdf, layout } = await Promise.race([work, timeout]);
       if (pdf.subarray(0, 5).toString('latin1') !== '%PDF-') {
         throw new PdfRenderError('Chromium did not return a PDF document');
       }
       const { pdf: repaired, repaired: count } = repairOutlineTitles(pdf, headingTexts(html));
       if (count > 0) this.logger.debug(`Repaired ${count} duplicated bookmark title(s)`);
-      return repaired;
+      return { pdf: repaired, layout };
     } catch (error) {
       if (error instanceof PdfRenderError) {
         await closeBrowser(); // timed out: stop Chromium now if it is already running
@@ -154,6 +230,11 @@ export class PdfService implements PdfRenderer, OnModuleInit {
     this.active--;
     this.waiting.shift()?.();
   }
+}
+
+/** Page objects of a PDF (as written by Chromium). */
+export function countPages(pdf: Buffer): number {
+  return pdf.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g)?.length ?? 0;
 }
 
 export function describeSandbox(config: AppConfig): string {
