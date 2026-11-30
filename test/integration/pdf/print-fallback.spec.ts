@@ -15,9 +15,13 @@ import { testConfig } from '../../support/test-config';
 
 jest.setTimeout(240_000);
 
-const norm = (text: string) => text.replace(/\s+/g, ' ').trim();
+/**
+ * Text compared without any whitespace: a line wrap may fall at a space or after a hyphen
+ * ("İnsan-" / "robot"), and where it falls depends on the platform's fonts.
+ */
+const squash = (text: string) => text.replace(/\s+/g, '');
 /** Page text without its footer (a paragraph split across pages reads continuously). */
-const body = (page: string) => norm(page.replace(/PaperMorning\s*·\s*\d+\s*\/\s*\d+/g, ' '));
+const body = (page: string) => squash(page.replace(/PaperMorning\s*·\s*\d+\s*\/\s*\d+/g, ' '));
 /** Every substantive text of an article and of the report (never source metadata). */
 function substantive(content: IssueContentModel): string[] {
   const article = (a: IssueArticle) => [
@@ -41,7 +45,7 @@ function substantive(content: IssueContentModel): string[] {
   ]
     .filter((t): t is string => Boolean(t))
     .flatMap((t) => t.split(/\n+/))
-    .map(norm)
+    .map(squash)
     .filter(Boolean);
 }
 
@@ -76,20 +80,30 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
       .filter((p) => p.chars <= 40);
     expect(empty).toEqual([]);
     // Nothing substantive clipped or dropped, nothing duplicated by the fallback.
-    const text = norm(doc.pageTexts.map(body).join(' '));
-    // Whole, or, for an item beside a parallel column at a page break, in exactly two pieces split
-    // at a line wrap (a space): either way nothing is clipped or dropped.
-    const splitAtWrap = (t: string) =>
-      [...t.matchAll(/ /g)].some(
-        (m) => text.includes(t.slice(0, m.index)) && text.includes(t.slice(m.index + 1)),
-      );
-    const missing = substantive(content).filter((t) => !text.includes(t) && !splitAtWrap(t));
+    const text = doc.pageTexts.map(body).join('');
+    // Whole, or, for an item beside a parallel column at a page break, in exactly two pieces:
+    // either way nothing is clipped or dropped.
+    const inTwoPieces = (t: string) => {
+      for (let k = 5; k <= t.length - 5; k++) {
+        if (text.includes(t.slice(0, k)) && text.includes(t.slice(k))) return true;
+      }
+      return false;
+    };
+    const missing = substantive(content)
+      .filter((t) => !text.includes(t) && !inTwoPieces(t))
+      .map((t) => {
+        const at = text.indexOf(t.slice(0, 16));
+        return {
+          expected: t.slice(0, 120),
+          extractedNear: at < 0 ? null : text.slice(at, at + 400),
+        };
+      });
     expect(missing).toEqual([]);
     for (const slot of layout.slots) expect(slot.zoom).toBeGreaterThanOrEqual(MIN_SLOT_ZOOM);
     return { doc, layout, text };
   }
   const pageOf = (doc: PdfInspection, needle: string) =>
-    doc.pageTexts.findIndex((t) => body(t).includes(needle)) + 1;
+    doc.pageTexts.findIndex((t) => body(t).includes(squash(needle))) + 1;
   /** First page of an article: its own lede (the cover lists headlines and teasers only). */
   const articlePage = (doc: PdfInspection, a: IssueArticle) => pageOf(doc, a.dek);
 
@@ -105,9 +119,9 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
     expect(pageOf(doc, 'Somut ilk adım')).toBe(doc.pages);
     // The title is abbreviated (marked), the source page link stays complete.
     const page3 = body(doc.pageTexts[2]);
-    expect(page3).toContain(norm(LONG_SOURCE_TITLE.slice(0, 120)));
-    expect(page3).not.toContain(norm(LONG_SOURCE_TITLE.slice(-200)));
-    expect(page3).toContain('Kaynak bilgileri baskı için kısaltıldı');
+    expect(page3).toContain(squash(LONG_SOURCE_TITLE.slice(0, 120)));
+    expect(page3).not.toContain(squash(LONG_SOURCE_TITLE.slice(-200)));
+    expect(page3).toContain(squash('Kaynak bilgileri baskı için kısaltıldı'));
     expect(doc.links[2]).toContain('https://doi.org/10.5281/zenodo.24612476');
     // Every reference of every article is a working link on its page.
     for (const [i, a] of content.articles.entries()) {
@@ -128,8 +142,8 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
     const { doc, layout } = await render('long-metadata', content);
     expect(layout.promoted).toEqual([]);
     const page = body(doc.pageTexts[3]);
-    expect(page).toContain('ve 34 yazar daha');
-    expect(page).not.toContain(norm(a4.source.venue).slice(0, 300));
+    expect(page).toContain(squash('ve 34 yazar daha'));
+    expect(page).not.toContain(squash(a4.source.venue).slice(0, 300));
     expect(doc.links.flat()).toContain(longUrl);
   });
 
@@ -159,7 +173,7 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
     expect(start).toBe(3);
     expect(end).toBeGreaterThan(start);
     for (let i = 1; i <= 14; i++) {
-      expect(text.split(`Paragraf ${i}:`)).toHaveLength(2); // exactly once
+      expect(text.split(squash(`Paragraf ${i}:`))).toHaveLength(2); // exactly once
     }
     // The next article starts on a fresh page after the continuation; headings are never orphans.
     expect(articlePage(doc, content.articles[2])).toBe(end + 1);
@@ -181,8 +195,8 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
       (_, i) => `Belirsizlik ${i + 1}: ${o.development.direction}`,
     );
     const { doc, text } = await render('long-outlook', content);
-    for (let i = 1; i <= 14; i++) expect(text.split(`Bulgu ${i}:`)).toHaveLength(2);
-    for (let i = 1; i <= 10; i++) expect(text.split(`Belirsizlik ${i}:`)).toHaveLength(2);
+    for (let i = 1; i <= 14; i++) expect(text.split(squash(`Bulgu ${i}:`))).toHaveLength(2);
+    for (let i = 1; i <= 10; i++) expect(text.split(squash(`Belirsizlik ${i}:`))).toHaveLength(2);
     expect(pageOf(doc, 'Büyük resim:')).toBe(5);
     expect(pageOf(doc, 'Somut ilk adım')).toBe(doc.pages);
     expect(pageOf(doc, 'Akademik araştırma fırsatları')).toBeLessThan(doc.pages + 1);
@@ -197,7 +211,7 @@ describe('print fallbacks (real Chromium, issue-print-v6)', () => {
     const { doc, layout, text } = await render('cover-continued', content);
     expect(layout.flowing).toEqual(['cover']);
     for (let i = 1; i <= 22; i++)
-      expect(text).toContain(`Not ${i}: Işık, ğ, ü, ş, İ, ö, ç harfleri`);
+      expect(text).toContain(squash(`Not ${i}: Işık, ğ, ü, ş, İ, ö, ç harfleri`));
     expect(articlePage(doc, content.articles[0])).toBeGreaterThan(pageOf(doc, 'Not 22:'));
   });
 });
