@@ -11,11 +11,12 @@ import { ResearchDiscoveryService } from '../../src/domain/research/service/rese
 import { cannedAnalysis, FakeResponse } from './fake-anthropic';
 import { academicRecord } from './research-fixtures';
 
-export type TaskName = 'ANALYSIS' | 'ARTICLE' | 'OUTLOOK' | 'SCREENING';
+export type TaskName = 'ANALYSIS' | 'ARTICLE' | 'OUTLOOK' | 'OUTLOOK_REPAIR' | 'SCREENING';
 
 export function taskOf(params: Anthropic.MessageCreateParamsNonStreaming): TaskName {
   const system = typeof params.system === 'string' ? params.system : JSON.stringify(params.system);
   if (system.startsWith('You are a careful scientific analyst')) return 'ANALYSIS';
+  if (system.startsWith('Sen PaperMorning kapanış raporu düzeltme')) return 'OUTLOOK_REPAIR';
   if (system.includes('Ufuk Raporu')) return 'OUTLOOK';
   if (system.includes('bilim ve teknoloji muhabirisin')) return 'ARTICLE';
   return 'SCREENING';
@@ -189,10 +190,15 @@ export function outlookResponse(report: Record<string, unknown>): Record<string,
 /** Fake Claude that answers every PaperMorning task with schema-valid canned output. */
 export function routingHandler(
   overrides: Partial<
-    Record<TaskName, (params: Anthropic.MessageCreateParamsNonStreaming) => FakeResponse>
+    Record<
+      TaskName,
+      (params: Anthropic.MessageCreateParamsNonStreaming) => FakeResponse | Promise<FakeResponse>
+    >
   > = {},
 ) {
-  return (params: Anthropic.MessageCreateParamsNonStreaming): FakeResponse => {
+  return (
+    params: Anthropic.MessageCreateParamsNonStreaming,
+  ): FakeResponse | Promise<FakeResponse> => {
     const task = taskOf(params);
     if (overrides[task]) return overrides[task](params);
     const prompt = JSON.stringify(params.messages);
@@ -209,6 +215,8 @@ export function routingHandler(
             ]),
           ),
         };
+      case 'OUTLOOK_REPAIR':
+        return { data: { edits: [] } }; // tests that expect a repair provide their own
       default:
         return { data: { relevant: true, relevanceScore: 0.5, reason: 'relevant' } };
     }

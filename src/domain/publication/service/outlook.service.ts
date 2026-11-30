@@ -15,7 +15,7 @@ import {
   findUnsupportedNumericClaims,
 } from '../../../common/text/numeric-claims';
 import { LlmService } from '../../../service/llm/llm.service';
-import { LlmTask } from '../../../service/llm/llm.types';
+import { LlmJsonResult, LlmTask } from '../../../service/llm/llm.types';
 import type { KnowledgeLevel } from '../../account';
 import type { ResearchPaperView } from '../../research';
 import type {
@@ -32,10 +32,35 @@ import type {
 import { GenerationStatus } from '../model/article-variant.model';
 import { IssueRepositoryService } from '../repository/issue-repository.service';
 import {
+  OutlookDraftFence,
+  OutlookDraftRecord,
+  OutlookDraftRepositoryService,
+  OutlookDraftUsage,
+} from '../repository/outlook-draft-repository.service';
+import {
   OutlookGenerationRecord,
   OutlookGenerationRepositoryService,
   MAX_OUTLOOK_ATTEMPTS,
 } from '../repository/outlook-generation-repository.service';
+import {
+  boundedSentence,
+  EvidenceBasis,
+  guidanceFor,
+  legacyMessage,
+  issuesFromViolations,
+  MAX_OUTLOOK_VIOLATIONS,
+  OUTLOOK_VALIDATOR_REVISION,
+  OutlookRuleId,
+  OutlookViolation,
+} from './outlook-diagnostics';
+import {
+  applyOutlookPatch,
+  boundedPatch,
+  buildRepairPlan,
+  repairPaperOf,
+  RepairPlan,
+  worstCaseRepairRequest,
+} from './outlook-repair';
 import { PublicationError } from './publication-error';
 import { FEEDBACK_WORST_CASE, feedbackSection, issuesFromFailure } from './validation-feedback';
 
@@ -75,7 +100,7 @@ export const OUTLOOK_EFFORT = 'medium' as const;
  * Validation contract of the report (independent of prompt and provider schema):
  * - (none) until 2026-11-29: grounding against the pooled sources of all papers;
  * - citation-1: citation-aware grounding (each claim against the papers it cites; see
- *   checkCitedGrounding). Part of the current fingerprint only, so the fingerprints of earlier
+ *   groundingViolations). Part of the current fingerprint only, so the fingerprints of earlier
  *   contracts (and the obsolete-v4 rejection lookup) are unchanged.
  */
 export const OUTLOOK_VALIDATION_VERSION = 'citation-1';
@@ -274,15 +299,137 @@ MOD: ÇOKLU_ÇALIŞMA (iki veya daha fazla çalışma):
 - Fırsatlarda mümkün olduğunca birden fazla kaynağın desteklediği fikirleri öne çıkar.
 - En fazla ${cross.evidence} EVIDENCE, ${cross.inferences} INFERENCE, ${cross.directions} DIRECTION, ${cross.contrasts} CONTRAST, ${cross.academic} akademik ve ${cross.industry} sektörel fırsat; her listede en fazla ${cross.listItems} madde.`;
 
-/**
- * Builds the closing Ufuk Raporu from already-analyzed research (no re-reading of papers).
- * Reuses an identical report (same analyses, language, level, model/prompt) from any issue.
- */
+/** What the next run for an Ufuk Raporu fingerprint would do (outlook:drafts, plans). */
+export type OutlookAction =
+  /** A completed report exists: reused, no call. */
+  | 'REUSE'
+  /** The latest stored draft passes the current validator: completed with no call. */
+  | 'REVALIDATE'
+  /** The latest draft fails only repairable sentences: one targeted repair call. */
+  | 'REPAIR'
+  /** No usable draft: one generation and, if it fails only repairable sentences, one repair. */
+  | 'GENERATE'
+  /** Another worker holds a live claim. */
+  | 'BUSY'
+  /** The attempts are used up and no stored draft passes. */
+  | 'EXHAUSTED'
+  /** The last failure is permanent (e.g. a provider rejection). */
+  | 'NOT_RETRYABLE';
+
+export interface OutlookPlan {
+  fingerprint: string;
+  action: OutlookAction;
+  reason: string;
+  generation: {
+    id: string;
+    status: GenerationStatus;
+    attempts: number;
+    maxAttempts: number;
+    retryable: boolean;
+    errorKind: string | null;
+    errorMessage: string | null;
+    leaseExpiresAt: string | null;
+  } | null;
+  /** The latest draft that holds a provider output, judged by the CURRENT validator now. */
+  latestDraft: {
+    revision: number;
+    kind: string;
+    status: string;
+    storedValidatorRevision: string | null;
+    valid: boolean;
+    violations: OutlookViolation[];
+    omitted: number;
+    repairable: boolean;
+    repairRefusal: string | null;
+  } | null;
+  calls: { min: number; max: number };
+  worstCaseUsd: number;
+  /** Input size (system + prompt + schema, UTF-8 bytes) of a full generation vs this repair. */
+  inputBytes: { generation: number; repair: number | null };
+}
+
+/** Collected during one getOrCreate (outlook:trial / outlook:repair output). */
+export interface OutlookTrace {
+  action?: OutlookAction;
+  calls: {
+    kind: 'GENERATION' | 'REPAIR';
+    inputTokens: number;
+    outputTokens: number;
+    stopReason: string | null;
+    inputBytes: number;
+  }[];
+  draftRevision?: number;
+  repair?: {
+    outcome: 'APPLIED' | 'REJECTED';
+    rejection: string | null;
+    fields: number;
+    evidenceKeys: string[];
+  };
+  violations?: { rule: string; field: string }[];
+}
+
+interface OutlookRunOptions {
+  waitMs?: number;
+  pollMs?: number;
+  /** Operator repair: revalidate or repair the stored draft only, never a new generation. */
+  repairOnly?: boolean;
+  trace?: OutlookTrace;
+}
+
+interface DraftBase {
+  draft: OutlookDraftRecord;
+  response: unknown;
+  model: string;
+  inspection: OutlookInspection;
+}
+
+const requestBytes = (r: { system: string; prompt: string; schema: unknown }) =>
+  Buffer.byteLength(r.system, 'utf8') +
+  Buffer.byteLength(r.prompt, 'utf8') +
+  Buffer.byteLength(JSON.stringify(r.schema), 'utf8');
+
+function diagnosticsOf(inspection: OutlookInspection) {
+  return {
+    validatorRevision: OUTLOOK_VALIDATOR_REVISION,
+    valid: inspection.report !== null && inspection.message === null,
+    message: inspection.message?.slice(0, 600) ?? null,
+    repairable: inspection.repairable,
+    omitted: inspection.omitted,
+    violations: inspection.violations,
+  };
+}
+
+/** Violations stored in a draft's diagnostics (defensive read of jsonb). */
+export function storedViolations(diagnostics: unknown): OutlookViolation[] {
+  const list = (diagnostics as { violations?: unknown } | null)?.violations;
+  return Array.isArray(list) ? (list as OutlookViolation[]).slice(0, MAX_OUTLOOK_VIOLATIONS) : [];
+}
+
+function validationFailure(inspection: OutlookInspection): PublicationError {
+  return new PublicationError(
+    'VALIDATION_FAILED',
+    `Outlook output invalid: ${inspection.message ?? 'invalid'}`,
+    true,
+  );
+}
+
+const isCurrentContract = (draft: OutlookDraftRecord) =>
+  draft.promptVersion === OUTLOOK_PROMPT_VERSION &&
+  draft.schemaVersion === OUTLOOK_SCHEMA_VERSION &&
+  draft.validationVersion === OUTLOOK_VALIDATION_VERSION;
+
 /**
  * Writes or reuses the closing Ufuk Raporu. Coordination is keyed by the outlook fingerprint in
  * `outlook_generation`: at most one worker pays for a fingerprint at a time, everyone else reuses
  * the stored result, and a finished report is persisted before the issue that needs it is frozen,
  * so a later publication failure cannot lose it.
+ *
+ * Drafts (outlook_draft): every parsed provider output is stored before semantic validation. An
+ * attempt (one claim, MAX_OUTLOOK_ATTEMPTS in total) makes at most two calls: a generation and
+ * at most one targeted repair; when the latest stored draft fails only repairable sentences, the
+ * attempt repairs it instead of generating (one call). A draft the current validator accepts
+ * completes the generation with no call at all. An initially valid output costs exactly one call.
+ * Only a fully validated report is ever stored in `outlook_generation.report` or published.
  */
 @Injectable()
 export class OutlookService {
@@ -293,6 +440,7 @@ export class OutlookService {
     private readonly llm: LlmService,
     private readonly issues: IssueRepositoryService,
     private readonly generations: OutlookGenerationRepositoryService,
+    private readonly drafts: OutlookDraftRepositoryService,
   ) {}
 
   /** `contract` defaults to the current one; an obsolete contract identifies its old record. */
@@ -315,16 +463,27 @@ export class OutlookService {
   }
 
   /**
-   * Bounded, sanitized correction guidance for the next attempt (the same mechanism as article
-   * writing): from this fingerprint's last validation failure, else from the same papers'
-   * failure under the pooled-grounding outlook-v5 contract. Never a source, never relaxing a
-   * rule, not part of the fingerprint; null when there is nothing to learn from.
+   * Bounded, sanitized correction guidance for a new generation (the same mechanism as article
+   * writing): from the latest stored draft's diagnostics, else this fingerprint's last
+   * validation failure, else the same papers' failure under the pooled-grounding outlook-v5
+   * contract. Never a source, never relaxing a rule, not part of the fingerprint; null when
+   * there is nothing to learn from.
    */
   async retryFeedback(
     papers: OutlookPaper[],
     language: string,
     level: KnowledgeLevel,
   ): Promise<string | null> {
+    const current = await this.generations.findByFingerprint(
+      this.fingerprintFor(papers, language, level),
+    );
+    if (current && current.status !== GenerationStatus.COMPLETED) {
+      const latest = await this.drafts.latestWithResponse(current.id);
+      const violations = storedViolations(latest?.diagnostics);
+      if (violations.length > 0) {
+        return feedbackSection(issuesFromViolations(violations), false);
+      }
+    }
     for (const contract of [CURRENT_CONTRACT, POOLED_VALIDATION_CONTRACT]) {
       const record = await this.generations.findByFingerprint(
         this.fingerprintFor(papers, language, level, contract),
@@ -372,9 +531,16 @@ export class OutlookService {
       fingerprint: fp,
       status: record?.status ?? null,
       retryable: record?.retryable ?? null,
+      attempts: record?.attemptCount ?? 0,
+      maxAttempts: MAX_OUTLOOK_ATTEMPTS,
       errorKind: record?.errorKind ?? null,
       errorMessage: record?.errorMessage ?? null,
     };
+  }
+
+  /** Drafts of a generation, newest first (operator inspection; read-only). */
+  draftsOf(generationId: string): Promise<OutlookDraftRecord[]> {
+    return this.drafts.list(generationId);
   }
 
   /** The exact provider request for these papers (request configuration and reservation). */
@@ -385,12 +551,116 @@ export class OutlookService {
   /** The claim outlives the longest bounded Claude call, so a healthy writer keeps it. */
   leaseSeconds(): number {
     const callBoundSeconds = Math.ceil(this.llm.maxCallDurationMs() / 1000);
-    return Math.max(this.config.publication.leaseSeconds, callBoundSeconds + 60);
+    // An attempt may make two sequential calls (generation + one repair).
+    return Math.max(this.config.publication.leaseSeconds, 2 * callBoundSeconds + 60);
+  }
+
+  /**
+   * Read-only: what the next run for these papers would do, how many calls it may make and what
+   * it reserves, with the latest draft judged by the CURRENT validator. Writes nothing.
+   */
+  async planFor(
+    papers: OutlookPaper[],
+    language: string,
+    level: KnowledgeLevel,
+  ): Promise<OutlookPlan> {
+    const fp = this.fingerprintFor(papers, language, level);
+    const record = await this.generations.findByFingerprint(fp);
+    const generationRequest = this.requestFor(papers, level, FEEDBACK_WORST_CASE);
+    const effort = this.llm.supportsEffort(LlmTask.OUTLOOK_REPAIR);
+    const worstRepairUsd = this.llm.worstCaseCostUsd(worstCaseRepairRequest(effort));
+    const plan: OutlookPlan = {
+      fingerprint: fp,
+      action: 'GENERATE',
+      reason: '',
+      generation: record
+        ? {
+            id: record.id,
+            status: record.status,
+            attempts: record.attemptCount,
+            maxAttempts: MAX_OUTLOOK_ATTEMPTS,
+            retryable: record.retryable,
+            errorKind: record.errorKind,
+            errorMessage: record.errorMessage?.slice(0, 300) ?? null,
+            leaseExpiresAt: record.leaseExpiresAt?.toISOString() ?? null,
+          }
+        : null,
+      latestDraft: null,
+      calls: { min: 0, max: 0 },
+      worstCaseUsd: 0,
+      inputBytes: { generation: requestBytes(this.requestFor(papers, level)), repair: null },
+    };
+    const done = (action: OutlookAction, reason: string, min = 0, max = 0, usd = 0) =>
+      Object.assign(plan, {
+        action,
+        reason,
+        calls: { min, max },
+        worstCaseUsd: Number(usd.toFixed(6)),
+      });
+    if (record?.status === GenerationStatus.COMPLETED) return done('REUSE', 'completed report');
+    if (await this.issues.findOutlookByFingerprint(fp)) return done('REUSE', 'legacy report');
+    const latest = record ? await this.drafts.latestWithResponse(record.id) : null;
+    let repairUsd: number | null = null;
+    let revalidates = false;
+    if (latest && isCurrentContract(latest)) {
+      const base = this.baseOf(latest, papers, fp);
+      const repair = this.repairPlanOf(base, papers);
+      revalidates = base.inspection.report !== null && base.inspection.message === null;
+      plan.latestDraft = {
+        revision: latest.revision,
+        kind: latest.kind,
+        status: latest.status,
+        storedValidatorRevision: latest.validatorRevision,
+        valid: revalidates,
+        violations: base.inspection.violations,
+        omitted: base.inspection.omitted,
+        repairable: repair.repairable,
+        repairRefusal: repair.repairable ? null : repair.reason,
+      };
+      if (repair.repairable) {
+        plan.inputBytes.repair = requestBytes(repair.request);
+        repairUsd = this.llm.worstCaseCostUsd(repair.request);
+      }
+    }
+    const now = Date.now();
+    const leaseLive =
+      record?.status === GenerationStatus.RUNNING &&
+      (record.leaseExpiresAt === null || record.leaseExpiresAt.getTime() > now);
+    if (leaseLive) return done('BUSY', 'another worker holds the claim');
+    if (revalidates) return done('REVALIDATE', `draft r${latest!.revision} passes now`);
+    const canClaim =
+      !record ||
+      record.status === GenerationStatus.RUNNING || // expired lease: taken over
+      (record.status === GenerationStatus.FAILED &&
+        record.retryable &&
+        record.attemptCount < MAX_OUTLOOK_ATTEMPTS);
+    if (!canClaim) {
+      return record.retryable
+        ? done('EXHAUSTED', `${record.attemptCount}/${MAX_OUTLOOK_ATTEMPTS} attempts used`)
+        : done('NOT_RETRYABLE', `permanent failure (${record.errorKind ?? 'unknown'})`);
+    }
+    if (repairUsd !== null) {
+      return done(
+        'REPAIR',
+        `draft r${latest!.revision} fails only repairable sentences`,
+        1,
+        1,
+        repairUsd,
+      );
+    }
+    return done(
+      'GENERATE',
+      latest ? `draft r${latest.revision} not repairable` : 'no stored draft',
+      1,
+      2,
+      this.llm.worstCaseCostUsd(generationRequest) + worstRepairUsd,
+    );
   }
 
   /**
    * What writing the report for these papers would reserve against the daily budget (USD);
-   * 0 when an identical report already exists.
+   * 0 when an identical report exists or a stored draft passes. A generation reserves for a
+   * full-size retry feedback section and one possible repair.
    */
   async plannedCostUsd(
     papers: OutlookPaper[],
@@ -398,25 +668,32 @@ export class OutlookService {
     level: KnowledgeLevel,
   ): Promise<number> {
     if (papers.length === 0) return 0;
-    const fp = this.fingerprintFor(papers, language, level);
-    const stored = await this.generations.findByFingerprint(fp);
-    if (stored?.status === GenerationStatus.COMPLETED) return 0;
-    // Reserve for a full-size retry feedback section too (as article writing does).
-    return this.llm.worstCaseCostUsd(this.requestFor(papers, level, FEEDBACK_WORST_CASE));
+    return (await this.planFor(papers, language, level)).worstCaseUsd;
   }
 
   async getOrCreate(
     papers: OutlookPaper[],
     language: string,
     level: KnowledgeLevel,
-    options: { waitMs?: number; pollMs?: number } = {},
+    options: OutlookRunOptions = {},
   ): Promise<OutlookReportModel> {
     if (papers.length === 0)
       throw new PublicationError('NO_CONTENT', 'Outlook needs at least one paper', false);
     const fp = this.fingerprintFor(papers, language, level);
+    const trace = options.trace;
 
     const stored = await this.generations.findByFingerprint(fp);
-    if (stored?.status === GenerationStatus.COMPLETED) return reportOf(stored, fp);
+    if (stored?.status === GenerationStatus.COMPLETED) {
+      if (trace) trace.action = 'REUSE';
+      return reportOf(stored, fp);
+    }
+    if (stored?.status === GenerationStatus.FAILED) {
+      const revived = await this.revive(stored, papers, fp);
+      if (revived) {
+        if (trace) trace.action = 'REVALIDATE';
+        return revived;
+      }
+    }
     // Read before claiming (a claim clears the row's error).
     const feedback = await this.retryFeedback(papers, language, level);
     // Reports frozen into issues before outlook_generation existed.
@@ -429,6 +706,24 @@ export class OutlookService {
         true,
       );
     }
+    const plan = await this.planFor(papers, language, level);
+    if (options.repairOnly && plan.action !== 'REPAIR' && plan.action !== 'REVALIDATE') {
+      throw new PublicationError(
+        'NOT_REPAIRABLE',
+        `No repairable Ufuk Raporu draft (${plan.action}: ${plan.reason})`,
+        false,
+      );
+    }
+    // Checked before claiming, so a budget shortfall never consumes one of the attempts. The
+    // reservation of each call stays the binding guard.
+    const { remainingUsd } = await this.llm.budgetStatus();
+    if (plan.worstCaseUsd > remainingUsd) {
+      throw new PublicationError(
+        'BUDGET_EXCEEDED',
+        `Daily LLM budget leaves ${remainingUsd.toFixed(4)} USD; the Ufuk Raporu (${plan.action}) may need up to ${plan.worstCaseUsd.toFixed(4)} USD`,
+        true,
+      );
+    }
 
     const claim = await this.generations.claim({
       fingerprint: fp,
@@ -437,27 +732,232 @@ export class OutlookService {
       leaseSeconds: this.leaseSeconds(),
     });
     if (claim.outcome !== 'CLAIMED') return this.waitForOther(claim.record, fp, options);
+    return this.runAttempt(claim.record, claim.claimToken, papers, level, fp, feedback, options);
+  }
 
-    let report: OutlookReportModel;
+  /** One claimed attempt: revalidate / repair the stored draft, or generate (+ one repair). */
+  private async runAttempt(
+    record: OutlookGenerationRecord,
+    claimToken: string,
+    papers: OutlookPaper[],
+    level: KnowledgeLevel,
+    fp: string,
+    feedback: string | null,
+    options: OutlookRunOptions,
+  ): Promise<OutlookReportModel> {
+    const fence: OutlookDraftFence = { generationId: record.id, claimToken };
+    const trace = options.trace;
     try {
-      const result = await this.llm.generateJson(this.requestFor(papers, level, feedback));
-      report = parseOutlookResponse(result.data, papers, { fingerprint: fp, model: result.model });
+      let base: DraftBase | null = null;
+      const latest = await this.drafts.latestWithResponse(record.id);
+      if (latest && isCurrentContract(latest)) {
+        base = this.baseOf(latest, papers, fp);
+        await this.recordValidation(fence, fp, latest, base.inspection);
+        if (base.inspection.report && !base.inspection.message) {
+          return await this.finish(fence, base.inspection.report, fp, 'REVALIDATE', latest, trace);
+        }
+      }
+      let repair = base ? this.repairPlanOf(base, papers) : null;
+      if (!base || !repair?.repairable) {
+        if (options.repairOnly) {
+          throw new PublicationError('NOT_REPAIRABLE', 'No repairable Ufuk Raporu draft', true);
+        }
+        const request = this.requestFor(papers, level, feedback);
+        const result = await this.llm.generateJson(request);
+        trace?.calls.push(callOf('GENERATION', result, requestBytes(request)));
+        const draft = await this.drafts.insert(fence, {
+          kind: 'GENERATION',
+          parentRevision: null,
+          contract: DRAFT_CONTRACT,
+          response: result.data,
+          usage: usageOf(result),
+        });
+        const inspection = inspectOutlookResponse(result.data, papers, {
+          fingerprint: fp,
+          model: result.model,
+        });
+        await this.recordValidation(fence, fp, draft, inspection);
+        if (inspection.report && !inspection.message) {
+          return await this.finish(fence, inspection.report, fp, 'GENERATE', draft, trace);
+        }
+        base = { draft, response: result.data, model: result.model, inspection };
+        repair = this.repairPlanOf(base, papers);
+      }
+      if (!repair?.repairable) {
+        this.logger.warn(
+          `Ufuk Raporu ${fp.slice(0, 12)} r${base.draft.revision}: not repaired (${repair?.reason ?? 'n/a'})`,
+        );
+        throw validationFailure(base.inspection);
+      }
+      return await this.repairDraft(fence, base, repair, papers, fp, trace);
     } catch (error) {
+      if (error instanceof ClaimLostError) return this.afterLostClaim(record, fp, options);
       const failure = PublicationError.from(error);
-      const recorded = await this.generations.fail(claim.record.id, claim.claimToken, failure);
-      if (!recorded) return this.afterLostClaim(claim.record, fp, options);
+      const recorded = await this.generations.fail(record.id, claimToken, failure);
+      if (!recorded) return this.afterLostClaim(record, fp, options);
       throw failure;
     }
-    try {
-      // Persisted (shared, reusable) before any later publication step can fail.
-      return reportOf(
-        await this.generations.complete(claim.record.id, claim.claimToken, report),
-        fp,
-      );
-    } catch (error) {
-      if (error instanceof ClaimLostError) return this.afterLostClaim(claim.record, fp, options);
-      throw error;
+  }
+
+  /** The single targeted repair call of an attempt; the WHOLE result is validated again. */
+  private async repairDraft(
+    fence: OutlookDraftFence,
+    base: DraftBase,
+    repair: Extract<RepairPlan, { repairable: true }>,
+    papers: OutlookPaper[],
+    fp: string,
+    trace: OutlookTrace | undefined,
+  ): Promise<OutlookReportModel> {
+    const result = await this.llm.generateJson(repair.request);
+    trace?.calls.push(callOf('REPAIR', result, requestBytes(repair.request)));
+    const patched = applyOutlookPatch(
+      base.response,
+      result.data,
+      repair.allowlist,
+      papers.map((p) => p.paperKey),
+    );
+    if (trace) {
+      trace.repair = {
+        outcome: patched.ok ? 'APPLIED' : 'REJECTED',
+        rejection: patched.ok
+          ? null
+          : `${patched.reason}${patched.path ? ` (${patched.path})` : ''}`,
+        fields: repair.allowlist.length,
+        evidenceKeys: repair.evidenceKeys,
+      };
     }
+    if (!patched.ok) {
+      const rejected = await this.drafts.insert(fence, {
+        kind: 'REPAIR',
+        parentRevision: base.draft.revision,
+        contract: DRAFT_CONTRACT,
+        response: null,
+        patch: boundedPatch(result.data),
+        usage: usageOf(result),
+        status: 'REJECTED',
+        diagnostics: { rejection: patched.reason, path: patched.path },
+        validatorRevision: OUTLOOK_VALIDATOR_REVISION,
+      });
+      this.logger.warn(
+        `Ufuk Raporu ${fp.slice(0, 12)} r${rejected.revision} (repair of r${base.draft.revision}): patch rejected: ${patched.reason}${patched.path ? ` at ${patched.path}` : ''}`,
+      );
+      if (trace) trace.draftRevision = rejected.revision;
+      throw validationFailure(base.inspection);
+    }
+    const draft = await this.drafts.insert(fence, {
+      kind: 'REPAIR',
+      parentRevision: base.draft.revision,
+      contract: DRAFT_CONTRACT,
+      response: patched.response,
+      patch: { edits: patched.edits },
+      usage: usageOf(result),
+    });
+    const inspection = inspectOutlookResponse(patched.response, papers, {
+      fingerprint: fp,
+      model: base.model,
+    });
+    await this.recordValidation(fence, fp, draft, inspection);
+    if (inspection.report && !inspection.message) {
+      return this.finish(fence, inspection.report, fp, 'REPAIR', draft, trace);
+    }
+    if (trace) trace.draftRevision = draft.revision;
+    throw validationFailure(inspection);
+  }
+
+  /**
+   * A FAILED generation whose latest stored draft the CURRENT validator accepts (e.g. after a
+   * validator fix removed a false positive): completed from that draft, no call, no claim and
+   * no attempt consumed. Null when there is no such draft.
+   */
+  private async revive(
+    record: OutlookGenerationRecord,
+    papers: OutlookPaper[],
+    fp: string,
+  ): Promise<OutlookReportModel | null> {
+    const latest = await this.drafts.latestWithResponse(record.id);
+    if (!latest || !isCurrentContract(latest)) return null;
+    const { inspection } = this.baseOf(latest, papers, fp);
+    if (!inspection.report || inspection.message) return null;
+    const won = await this.drafts.completeFromDraft(
+      record.id,
+      latest.id,
+      inspection.report,
+      diagnosticsOf(inspection),
+      OUTLOOK_VALIDATOR_REVISION,
+    );
+    const current = won ? null : await this.generations.findById(record.id);
+    if (!won && current?.status !== GenerationStatus.COMPLETED) return null;
+    this.logger.warn(
+      `Ufuk Raporu ${fp.slice(0, 12)}: draft r${latest.revision} passes validator ${OUTLOOK_VALIDATOR_REVISION}; completed without a provider call`,
+    );
+    return won ? inspection.report : reportOf(current!, fp);
+  }
+
+  private baseOf(draft: OutlookDraftRecord, papers: OutlookPaper[], fp: string): DraftBase {
+    const model = draft.usage?.model ?? this.llm.modelFor(LlmTask.OUTLOOK);
+    return {
+      draft,
+      response: draft.response,
+      model,
+      inspection: inspectOutlookResponse(draft.response, papers, { fingerprint: fp, model }),
+    };
+  }
+
+  private repairPlanOf(base: DraftBase, papers: OutlookPaper[]): RepairPlan {
+    return buildRepairPlan({
+      response: base.response,
+      violations: base.inspection.violations,
+      omitted: base.inspection.omitted,
+      papers: papers.map(repairPaperOf),
+      effort: this.llm.supportsEffort(LlmTask.OUTLOOK_REPAIR),
+    });
+  }
+
+  /** Stores the verdict; logs rule ids and field paths only (never draft text). */
+  private async recordValidation(
+    fence: OutlookDraftFence,
+    fp: string,
+    draft: OutlookDraftRecord,
+    inspection: OutlookInspection,
+  ): Promise<void> {
+    const valid = inspection.report !== null && inspection.message === null;
+    await this.drafts.recordValidation(
+      fence,
+      draft.id,
+      valid ? 'VALID' : 'INVALID',
+      diagnosticsOf(inspection),
+      OUTLOOK_VALIDATOR_REVISION,
+    );
+    const where = inspection.violations
+      .slice(0, 5)
+      .map((v) => `${v.rule}@${v.field}`)
+      .join(', ');
+    this.logger.log(
+      `Ufuk Raporu ${fp.slice(0, 12)} r${draft.revision} (${draft.kind}, attempt ${draft.attempt}): ${valid ? 'VALID' : `INVALID, ${inspection.violations.length + inspection.omitted} violation(s): ${where}`}`,
+    );
+  }
+
+  private async finish(
+    fence: OutlookDraftFence,
+    report: OutlookReportModel,
+    fp: string,
+    action: OutlookAction,
+    draft: OutlookDraftRecord,
+    trace: OutlookTrace | undefined,
+  ): Promise<OutlookReportModel> {
+    // Persisted (shared, reusable) before any later publication step can fail.
+    const stored = reportOf(
+      await this.generations.complete(fence.generationId, fence.claimToken, report),
+      fp,
+    );
+    if (trace) {
+      trace.action = action;
+      trace.draftRevision = draft.revision;
+    }
+    await this.drafts.prune().catch((error: unknown) => {
+      this.logger.warn(`Outlook draft retention: ${String(error)}`);
+    });
+    return stored;
   }
 
   /** A newer worker owns the generation: reuse its result instead of our discarded one. */
@@ -497,6 +997,33 @@ export class OutlookService {
       true,
     );
   }
+}
+
+const DRAFT_CONTRACT = {
+  promptVersion: OUTLOOK_PROMPT_VERSION,
+  schemaVersion: OUTLOOK_SCHEMA_VERSION,
+  validationVersion: OUTLOOK_VALIDATION_VERSION,
+};
+
+function usageOf(result: LlmJsonResult): OutlookDraftUsage {
+  return {
+    model: result.model,
+    inputTokens: result.inputTokens,
+    outputTokens: result.outputTokens,
+    stopReason: result.stopReason,
+    visibleChars: result.visibleChars,
+    costUsd: Number(result.costUsd.toFixed(6)),
+  };
+}
+
+function callOf(kind: 'GENERATION' | 'REPAIR', result: LlmJsonResult, inputBytes: number) {
+  return {
+    kind,
+    inputTokens: result.inputTokens,
+    outputTokens: result.outputTokens,
+    stopReason: result.stopReason,
+    inputBytes,
+  };
 }
 
 /** Never hand out a report stored under a different fingerprint. */
@@ -571,6 +1098,13 @@ const distinct = (claims: OutlookClaim[], seen = new Set<string>()): OutlookClai
  */
 const word = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toUpperCase() : '';
+/**
+ * Provider-response path of a normalized claim / opportunity ("claims[3]"), carried as a symbol
+ * (never serialized) so diagnostics can name the exact field a repair may edit.
+ */
+const SOURCE = Symbol('outlook.response-path');
+const tagged = (value: Obj, path: string): Obj => Object.assign(value, { [SOURCE]: path });
+const sourceOf = (value: Obj): string | undefined => (value as { [SOURCE]?: string })[SOURCE];
 
 export function normalizeOutlookResponse(data: unknown): Obj {
   const fail = (message: string): never => {
@@ -585,39 +1119,50 @@ export function normalizeOutlookResponse(data: unknown): Obj {
     const section = word(c.section);
     const list = bySection.get(section);
     if (!list) fail(`claims[${i}].section "${word(c.section).slice(0, 40)}" is not a section`);
-    list!.push(c);
+    list!.push(tagged({ ...c }, `claims[${i}]`));
   });
+  const claimOf = (c: Obj): Obj =>
+    tagged({ statement: c.statement, paperKeys: c.paperKeys }, sourceOf(c)!);
   const one = (section: string): Obj => {
     const list = bySection.get(section)!;
     if (list.length !== 1) fail(`${section} must appear exactly once (got ${list.length})`);
-    return { statement: list[0].statement, paperKeys: list[0].paperKeys };
+    return claimOf(list[0]);
   };
-  const claimsOf = (section: string) =>
-    bySection.get(section)!.map((c) => ({ statement: c.statement, paperKeys: c.paperKeys }));
+  const claimsOf = (section: string) => bySection.get(section)!.map(claimOf);
   const academic: Obj[] = [];
   const industry: Obj[] = [];
   (d.opportunities as unknown[]).map(obj).forEach((o, i) => {
     const track = word(o.track);
     const risks = Array.isArray(o.risks) ? o.risks : [];
     if (track === 'ACADEMIC') {
-      academic.push({
-        question: o.title,
-        hypothesis: o.rationale,
-        firstExperiment: o.firstStep,
-        metrics: o.metrics,
-        risks: risks.filter((r): r is string => typeof r === 'string').join('; '),
-        paperKeys: o.paperKeys,
-      });
+      academic.push(
+        tagged(
+          {
+            question: o.title,
+            hypothesis: o.rationale,
+            firstExperiment: o.firstStep,
+            metrics: o.metrics,
+            risks: risks.filter((r): r is string => typeof r === 'string').join('; '),
+            paperKeys: o.paperKeys,
+          },
+          `opportunities[${i}]`,
+        ),
+      );
     } else if (track === 'INDUSTRY') {
-      industry.push({
-        idea: o.title,
-        need: o.rationale,
-        pilot: o.firstStep,
-        metrics: o.metrics,
-        barriers: risks,
-        maturity: word(o.maturity),
-        paperKeys: o.paperKeys,
-      });
+      industry.push(
+        tagged(
+          {
+            idea: o.title,
+            need: o.rationale,
+            pilot: o.firstStep,
+            metrics: o.metrics,
+            barriers: risks,
+            maturity: word(o.maturity),
+            paperKeys: o.paperKeys,
+          },
+          `opportunities[${i}]`,
+        ),
+      );
     } else {
       fail(`opportunities[${i}].track "${word(o.track).slice(0, 40)}" is not a track`);
     }
@@ -629,12 +1174,17 @@ export function normalizeOutlookResponse(data: unknown): Obj {
     evidence: claimsOf('EVIDENCE'),
     inferences: claimsOf('INFERENCE'),
     contrasts: claimsOf('CONTRAST'),
-    emergingDirections: bySection.get('DIRECTION')!.map((c) => ({
-      statement: c.statement,
-      kind: word(c.kind),
-      evidenceStrength: word(c.evidenceStrength),
-      paperKeys: c.paperKeys,
-    })),
+    emergingDirections: bySection.get('DIRECTION')!.map((c) =>
+      tagged(
+        {
+          statement: c.statement,
+          kind: word(c.kind),
+          evidenceStrength: word(c.evidenceStrength),
+          paperKeys: c.paperKeys,
+        },
+        sourceOf(c)!,
+      ),
+    ),
     academicOpportunities: academic,
     industryOpportunities: industry,
     development: {
@@ -667,6 +1217,118 @@ export function validateOutlook(
   papers: OutlookPaper[],
   meta: { fingerprint: string; model: string },
 ): OutlookReportModel {
+  const inspection = inspectOutlook(data, papers, meta);
+  if (!inspection.report || inspection.message) {
+    throw new PublicationError(
+      'VALIDATION_FAILED',
+      `Outlook output invalid: ${inspection.message ?? 'invalid'}`,
+      true,
+    );
+  }
+  return inspection.report;
+}
+
+/** The outcome of every deterministic check on one report (validator OUTLOOK_VALIDATOR_REVISION). */
+export interface OutlookInspection {
+  /** The normalized report; null when the output is structurally invalid. */
+  report: OutlookReportModel | null;
+  /** Bounded (MAX_OUTLOOK_VIOLATIONS); empty = valid. */
+  violations: OutlookViolation[];
+  /** Violations found beyond the bound (counted only). */
+  omitted: number;
+  /** The single-line failure message (validateOutlook's wording), null when valid. */
+  message: string | null;
+  /** Every violation is a text-level one a patch may address (no structural failure). */
+  repairable: boolean;
+}
+
+const OUTPUT_INVALID = /^Outlook output invalid:\s*/;
+
+function structural(error: unknown): OutlookInspection {
+  if (!(error instanceof PublicationError) || error.kind !== 'VALIDATION_FAILED') throw error;
+  const message = error.message.replace(OUTPUT_INVALID, '');
+  const field = /^([A-Za-z]+(?:\[\d+\])?(?:\.[A-Za-z]+)*)\s/.exec(message)?.[1] ?? 'report';
+  return {
+    report: null,
+    violations: [
+      {
+        rule: 'outlook.structure',
+        unit: field.split('.')[0],
+        field,
+        path: null,
+        sentence: boundedSentence(message),
+        segment: null,
+        paperKeys: [],
+        named: [],
+        evidence: { basis: 'UNATTRIBUTED', papers: [] },
+        guidance: guidanceFor('outlook.structure', 'UNATTRIBUTED'),
+        repairable: false,
+      },
+    ],
+    omitted: 0,
+    message,
+    repairable: false,
+  };
+}
+
+/** A provider response (schema 4), inspected without throwing (drafts and repairs). */
+export function inspectOutlookResponse(
+  data: unknown,
+  papers: OutlookPaper[],
+  meta: { fingerprint: string; model: string },
+): OutlookInspection {
+  let normalized: Obj;
+  try {
+    normalized = normalizeOutlookResponse(data);
+  } catch (error) {
+    return structural(error);
+  }
+  return inspectOutlook(normalized, papers, meta);
+}
+
+/**
+ * Structure first (fail-fast: a malformed report cannot be checked sentence by sentence), then
+ * every grounding and in-text citation check, collected per sentence.
+ */
+export function inspectOutlook(
+  data: unknown,
+  papers: OutlookPaper[],
+  meta: { fingerprint: string; model: string },
+): OutlookInspection {
+  let built: { report: OutlookReportModel; locator: Locator };
+  try {
+    built = buildOutlookReport(data, papers, meta);
+  } catch (error) {
+    return structural(error);
+  }
+  const { violations, omitted, numeric } = groundingViolations(built.report, papers, built.locator);
+  const numericMessage =
+    numeric.length > 0
+      ? `numbers not present in the analyses: ${describeUnsupportedClaims(numeric)}`
+      : null;
+  return {
+    report: built.report,
+    violations,
+    omitted,
+    message: legacyMessage(violations, numericMessage),
+    repairable: violations.every((v) => v.repairable),
+  };
+}
+
+/** Where the texts of a normalized report came from in the provider response. */
+interface Locator {
+  /** Response path of a claim / opportunity object ("claims[3]", "opportunities[1]"). */
+  object(value: object): string | undefined;
+  /** Original response indices of a filtered string list ("development.uncertainties"). */
+  list(field: string): number[] | undefined;
+}
+
+/** Structural validation and normalization (fail-fast, throws VALIDATION_FAILED). */
+function buildOutlookReport(
+  data: unknown,
+  papers: OutlookPaper[],
+  meta: { fingerprint: string; model: string },
+): { report: OutlookReportModel; locator: Locator } {
   const fail = (message: string): never => {
     throw new PublicationError('VALIDATION_FAILED', `Outlook output invalid: ${message}`, true);
   };
@@ -675,18 +1337,41 @@ export function validateOutlook(
   const mode = outlookModeFor(papers.length);
   const limits = OUTLOOK_LIMITS[mode];
   const validKeys = new Set(papers.map((p) => p.paperKey));
+  const objects = new WeakMap<object, string>();
+  const lists = new Map<string, number[]>();
+  const located = <T extends object>(source: Obj, value: T): T => {
+    const path = sourceOf(source);
+    if (path) objects.set(value, path);
+    return value;
+  };
   const text = (value: unknown, field: string, max = 1500): string =>
     typeof value === 'string' && value.trim()
       ? value.trim().slice(0, max)
       : fail(`${field} is empty`);
   const optional = (value: unknown): string | null =>
     typeof value === 'string' && value.trim() ? value.trim().slice(0, 800) : null;
-  const strings = (value: unknown, field: string, min = 0, max = limits.listItems): string[] => {
-    const list = Array.isArray(value)
-      ? value.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+  const strings = (
+    value: unknown,
+    field: string,
+    min = 0,
+    max = limits.listItems,
+    listKey?: string,
+  ): string[] => {
+    const kept = Array.isArray(value)
+      ? value
+          .map((v: unknown, i) => [v, i] as const)
+          .filter(
+            (e): e is readonly [string, number] => typeof e[0] === 'string' && e[0].trim() !== '',
+          )
       : [];
-    if (list.length < min) fail(`${field} needs at least ${min} item(s)`);
-    return list.slice(0, max).map((v) => v.trim().slice(0, 500));
+    if (kept.length < min) fail(`${field} needs at least ${min} item(s)`);
+    const selected = kept.slice(0, max);
+    if (listKey)
+      lists.set(
+        listKey,
+        selected.map(([, i]) => i),
+      );
+    return selected.map(([v]) => v.trim().slice(0, 500));
   };
   const keys = (value: unknown, field: string): string[] => {
     const list = strings(value, `${field}.paperKeys`, 1, 12);
@@ -694,36 +1379,59 @@ export function validateOutlook(
     if (unknown.length > 0) fail(`${field} cites unknown papers ${unknown.join(', ')}`);
     return [...new Set(list)];
   };
-  const claim = (value: Obj, field: string): OutlookClaim => ({
-    statement: text(value.statement, `${field}.statement`),
-    paperKeys: keys(value.paperKeys, field),
-  });
+  const claim = (value: Obj, field: string): OutlookClaim =>
+    located(value, {
+      statement: text(value.statement, `${field}.statement`),
+      paperKeys: keys(value.paperKeys, field),
+    });
 
   const academicOpportunities: AcademicOpportunity[] = items(
     d.academicOpportunities,
     limits.academic,
-  ).map((o, i) => ({
-    question: text(o.question, `academic[${i}].question`),
-    hypothesis: text(o.hypothesis, `academic[${i}].hypothesis`),
-    firstExperiment: text(o.firstExperiment, `academic[${i}].firstExperiment`),
-    metrics: strings(o.metrics, `academic[${i}].metrics`, 1),
-    risks: text(o.risks, `academic[${i}].risks`),
-    paperKeys: keys(o.paperKeys, `academic[${i}]`),
-  }));
+  ).map((o, i) =>
+    located(o, {
+      question: text(o.question, `academic[${i}].question`),
+      hypothesis: text(o.hypothesis, `academic[${i}].hypothesis`),
+      firstExperiment: text(o.firstExperiment, `academic[${i}].firstExperiment`),
+      metrics: strings(
+        o.metrics,
+        `academic[${i}].metrics`,
+        1,
+        limits.listItems,
+        `academicOpportunities[${i}].metrics`,
+      ),
+      risks: text(o.risks, `academic[${i}].risks`),
+      paperKeys: keys(o.paperKeys, `academic[${i}]`),
+    }),
+  );
   const industryOpportunities: IndustryOpportunity[] = items(
     d.industryOpportunities,
     limits.industry,
-  ).map((o, i) => ({
-    idea: text(o.idea, `industry[${i}].idea`),
-    need: text(o.need, `industry[${i}].need`),
-    pilot: text(o.pilot, `industry[${i}].pilot`),
-    metrics: strings(o.metrics, `industry[${i}].metrics`, 1),
-    barriers: strings(o.barriers, `industry[${i}].barriers`, 1),
-    maturity: MATURITIES.includes(o.maturity as OutlookMaturity)
-      ? (o.maturity as OutlookMaturity)
-      : fail(`industry[${i}].maturity invalid`),
-    paperKeys: keys(o.paperKeys, `industry[${i}]`),
-  }));
+  ).map((o, i) =>
+    located(o, {
+      idea: text(o.idea, `industry[${i}].idea`),
+      need: text(o.need, `industry[${i}].need`),
+      pilot: text(o.pilot, `industry[${i}].pilot`),
+      metrics: strings(
+        o.metrics,
+        `industry[${i}].metrics`,
+        1,
+        limits.listItems,
+        `industryOpportunities[${i}].metrics`,
+      ),
+      barriers: strings(
+        o.barriers,
+        `industry[${i}].barriers`,
+        1,
+        limits.listItems,
+        `industryOpportunities[${i}].barriers`,
+      ),
+      maturity: MATURITIES.includes(o.maturity as OutlookMaturity)
+        ? (o.maturity as OutlookMaturity)
+        : fail(`industry[${i}].maturity invalid`),
+      paperKeys: keys(o.paperKeys, `industry[${i}]`),
+    }),
+  );
   const gaps = obj(d.insufficientEvidence);
   const insufficientEvidence = {
     academic: optional(gaps.academic),
@@ -779,13 +1487,13 @@ export function validateOutlook(
     const peerReviewed = paperKeys.some(
       (k) => byKey.get(k)?.publicationStatus === PublicationStatus.PEER_REVIEWED,
     );
-    return {
+    return located(o, {
       statement: text(o.statement, `emergingDirections[${i}].statement`),
       kind,
       evidenceStrength:
         strength === 'STRONG' && !(paperKeys.length >= 2 && peerReviewed) ? 'MODERATE' : strength,
       paperKeys,
-    };
+    });
   });
   const weekOverview = claim(obj(d.weekOverview), 'weekOverview');
   if (mode === 'CROSS_STUDY' && weekOverview.paperKeys.length < 2) {
@@ -815,8 +1523,15 @@ export function validateOutlook(
         'development.uncertainties',
         1,
         limits.uncertainties,
+        'development.uncertainties',
       ),
-      falsifiers: strings(development.falsifiers, 'development.falsifiers', 0, limits.falsifiers),
+      falsifiers: strings(
+        development.falsifiers,
+        'development.falsifiers',
+        0,
+        limits.falsifiers,
+        'development.falsifiers',
+      ),
     },
     nextStep: {
       action: text(nextStep.action, 'nextStep.action'),
@@ -828,45 +1543,96 @@ export function validateOutlook(
     promptVersion: OUTLOOK_PROMPT_VERSION,
   };
   if (report.evidence.length === 0) fail('evidence must cite at least one source-backed finding');
-
-  checkCitedGrounding(report, papers, fail);
-  return report;
+  return {
+    report,
+    locator: { object: (value) => objects.get(value), list: (field) => lists.get(field) },
+  };
 }
 
 /** A unit of report text (with field paths) and the papers it cites (null: no citations). */
 interface OutlookUnit {
   field: string;
-  texts: { field: string; text: string }[];
+  texts: { field: string; path: string | null; text: string }[];
   paperKeys: string[] | null;
 }
 
-function outlookUnits(report: OutlookReportModel): OutlookUnit[] {
+/** Report text name -> provider-response name inside a claim or an opportunity. */
+const RESPONSE_NAME: Record<string, string> = {
+  statement: 'statement',
+  question: 'title',
+  idea: 'title',
+  hypothesis: 'rationale',
+  need: 'rationale',
+  firstExperiment: 'firstStep',
+  pilot: 'firstStep',
+  risks: 'risks',
+  barriers: 'risks',
+  metrics: 'metrics',
+};
+/** Report path -> provider-response path of the flat (unattributed) fields. */
+const FLAT_PATH: Record<string, string> = {
+  'development.direction': 'direction',
+  'development.uncertainties': 'uncertainties',
+  'development.falsifiers': 'falsifiers',
+  'nextStep.action': 'nextAction',
+  'nextStep.measure': 'nextMeasure',
+  'teaser.text': 'teaser',
+  'insufficientEvidence.academic': 'gapAcademic',
+  'insufficientEvidence.industry': 'gapIndustry',
+  'insufficientEvidence.synthesis': 'gapSynthesis',
+};
+
+function outlookUnits(report: OutlookReportModel, locator: Locator | null): OutlookUnit[] {
   const unit = (
     field: string,
     texts: Record<string, string | string[]>,
     paperKeys: string[] | null,
-  ) => ({
-    field,
-    paperKeys,
-    texts: Object.entries(texts).flatMap(([name, value]) =>
-      (Array.isArray(value) ? value : [value]).map((text, i) => ({
-        field: Array.isArray(value) ? `${field}.${name}[${i}]` : `${field}.${name}`,
-        text,
-      })),
-    ),
-  });
+    owner: object | null,
+  ): OutlookUnit => {
+    const base = owner && locator ? locator.object(owner) : undefined;
+    const pathOf = (name: string, index: number | null): string | null => {
+      const listField = `${field}.${name}`;
+      const original = index === null ? null : (locator?.list(listField)?.[index] ?? null);
+      if (index !== null && original === null) return null;
+      const suffix = index === null ? '' : `[${original}]`;
+      if (owner) return base ? `${base}.${RESPONSE_NAME[name]}${suffix}` : null;
+      const flat = locator ? FLAT_PATH[listField] : undefined;
+      return flat ? `${flat}${suffix}` : null;
+    };
+    return {
+      field,
+      paperKeys,
+      texts: Object.entries(texts).flatMap(([name, value]) =>
+        Array.isArray(value)
+          ? value.map((text, i) => ({
+              field: `${field}.${name}[${i}]`,
+              path: pathOf(name, i),
+              text,
+            }))
+          : [{ field: `${field}.${name}`, path: pathOf(name, null), text: value }],
+      ),
+    };
+  };
   const claims = (field: string, list: OutlookClaim[] | undefined): OutlookUnit[] =>
-    (list ?? []).map((c, i) => unit(`${field}[${i}]`, { statement: c.statement }, c.paperKeys));
+    (list ?? []).map((c, i) => unit(`${field}[${i}]`, { statement: c.statement }, c.paperKeys, c));
   const gaps = report.insufficientEvidence;
   return [
-    unit('synthesis', { statement: report.synthesis.statement }, report.synthesis.paperKeys),
-    ...claims('weekOverview', report.weekOverview ? [report.weekOverview] : []).map((u) => ({
-      ...u,
-      texts: u.texts.map((t) => ({
-        ...t,
-        field: t.field.replace('weekOverview[0]', 'weekOverview'),
-      })),
-    })),
+    unit(
+      'synthesis',
+      { statement: report.synthesis.statement },
+      report.synthesis.paperKeys,
+      report.synthesis,
+    ),
+    ...(report.weekOverview
+      ? [
+          unit(
+            'weekOverview',
+            { statement: report.weekOverview.statement },
+            report.weekOverview.paperKeys,
+            report.weekOverview,
+          ),
+        ]
+      : []),
     ...claims('evidence', report.evidence),
     ...claims('inferences', report.inferences),
     ...claims('contrasts', report.contrasts),
@@ -882,6 +1648,7 @@ function outlookUnits(report: OutlookReportModel): OutlookUnit[] {
           metrics: o.metrics,
         },
         o.paperKeys,
+        o,
       ),
     ),
     ...report.industryOpportunities.map((o, i) =>
@@ -889,16 +1656,18 @@ function outlookUnits(report: OutlookReportModel): OutlookUnit[] {
         `industryOpportunities[${i}]`,
         { idea: o.idea, need: o.need, pilot: o.pilot, metrics: o.metrics, barriers: o.barriers },
         o.paperKeys,
+        o,
       ),
     ),
-    unit('development', { ...report.development }, null),
-    unit('nextStep', { ...report.nextStep }, null),
-    unit('teaser', { text: report.teaser }, null),
+    unit('development', { ...report.development }, null, null),
+    unit('nextStep', { ...report.nextStep }, null, null),
+    unit('teaser', { text: report.teaser }, null, null),
     unit(
       'insufficientEvidence',
       Object.fromEntries(
         Object.entries(gaps).filter((e): e is [string, string] => typeof e[1] === 'string'),
       ),
+      null,
       null,
     ),
   ];
@@ -909,9 +1678,18 @@ const PAPER_MENTION = /(?<![\p{L}\d])P(\d{1,3})(?!\d)/gu;
 /** The same inside lower-cased segments ("p2 deneysel bulgu içermiyor"). */
 const PAPER_MENTION_LOWER = /(?<![\p{L}\d])p(\d{1,3})(?!\d)/gu;
 
+/** Coordinated paper keys ("p1 ve p2", "p1, p2'nin", "p1 veya p3"), lower-cased text. */
+const KEY_GROUP =
+  /(?<![\p{L}\d])p\d{1,3}(?:['’]\p{L}+)?(?:\s*(?:,|\sve\s|\sveya\s|\sya da\s|\sile\s)\s*p\d{1,3}(?:['’]\p{L}+)?)+(?!\d)/gu;
+
+/** Paper keys written in a text (original case). */
+export function namedPaperKeys(text: string): string[] {
+  return [...new Set([...text.matchAll(PAPER_MENTION)].map((m) => `P${m[1]}`))];
+}
+
 /**
- * Citation-aware grounding (validation contract citation-1). Each paper keeps its own evidence
- * and coverage; nothing is pooled before deciding what a paper states.
+ * Citation-aware grounding (validation contract citation-1, validator revision r2). Each paper
+ * keeps its own evidence and coverage; nothing is pooled before deciding what a paper states.
  * - A sentence is checked against the papers its unit cites. Paper identifiers written in the
  *   sentence must be among those citations and only narrow them ("P2 yazarları ..." in a claim
  *   citing P1 and P2 is checked against P2 alone); they never add a paper.
@@ -919,14 +1697,21 @@ const PAPER_MENTION_LOWER = /(?<![\p{L}\d])p(\d{1,3})(?!\d)/gu;
  * - Unreported-case conclusions are checked against each cited paper separately.
  * - A study-scope negative about an abstract-only paper needs that paper's OWN explicit
  *   negative; with several target papers, every one of them must state it. Text without
- *   citations (development, next step, teaser, gaps) gets no licence: an ambiguous claim is
- *   never attributed by guessing. Numbers there may come from any paper of the issue.
+ *   citations (development, next step, teaser, gaps) is licensed only through papers it NAMES
+ *   ("P2 ise deneysel bulgu içermiyor": P2's own evidence); an unnamed negative there is never
+ *   attributed by guessing. Numbers there may come from any paper of the issue.
+ * Violations are collected per sentence (bounded); a sentence with a citation error is not
+ * checked further (its targets are unknown).
  */
-function checkCitedGrounding(
+function groundingViolations(
   report: OutlookReportModel,
   papers: OutlookPaper[],
-  fail: (message: string) => never,
-): void {
+  locator: Locator | null,
+): {
+  violations: OutlookViolation[];
+  omitted: number;
+  numeric: ReturnType<typeof findUnsupportedNumericClaims>;
+} {
   const sources = new Map(
     papers.map((p) => {
       const numbers = `${p.view.title}\n${p.view.abstract ?? ''}\n${JSON.stringify(p.view.analysis)}`;
@@ -934,67 +1719,126 @@ function checkCitedGrounding(
       const statements = abstractOnly ? `${p.view.title}\n${p.view.abstract ?? ''}` : numbers;
       return [
         p.paperKey,
-        { numbers, statements, abstractOnly, negatives: explicitNegativesOf(statements) },
+        {
+          numbers,
+          statements,
+          abstractOnly,
+          coverage: String(p.view.coverage),
+          negatives: explicitNegativesOf(statements),
+        },
       ];
     }),
   );
   const allKeys = papers.map((p) => p.paperKey);
   const allNumbers = [...sources.values()].map((s) => s.numbers).join('\n');
-  const unsupported: ReturnType<typeof findUnsupportedNumericClaims> = [];
-  for (const unit of outlookUnits(report)) {
-    for (const { field, text } of unit.texts) {
+  const numeric: ReturnType<typeof findUnsupportedNumericClaims> = [];
+  const violations: OutlookViolation[] = [];
+  let omitted = 0;
+  const scopeOf = (keys: string[]) =>
+    keys
+      .filter((k) => sources.has(k))
+      .map((k) => ({ paperKey: k, coverage: sources.get(k)!.coverage }));
+  for (const unit of outlookUnits(report, locator)) {
+    for (const { field, path, text } of unit.texts) {
       for (const sentence of splitSentences(text)) {
-        const named = [...new Set([...sentence.matchAll(PAPER_MENTION)].map((m) => `P${m[1]}`))];
+        const named = namedPaperKeys(sentence);
+        const basis: EvidenceBasis =
+          named.length > 0 ? 'NAMED' : unit.paperKeys ? 'CITED' : 'UNATTRIBUTED';
+        const add = (
+          rule: OutlookRuleId,
+          segment: string | null,
+          keys: string[],
+          ruleBasis: EvidenceBasis = basis,
+        ) => {
+          if (violations.length >= MAX_OUTLOOK_VIOLATIONS) {
+            omitted++;
+            return;
+          }
+          violations.push({
+            rule,
+            unit: unit.field,
+            field,
+            path,
+            sentence: boundedSentence(sentence),
+            segment: segment === null ? null : boundedSentence(segment),
+            paperKeys: unit.paperKeys ?? [],
+            named,
+            evidence: { basis: ruleBasis, papers: scopeOf(keys) },
+            guidance: guidanceFor(rule, ruleBasis),
+            repairable: path !== null,
+          });
+        };
         const unknown = named.filter((k) => !sources.has(k));
-        if (unknown.length > 0) fail(`${unit.field} names unknown papers ${unknown.join(', ')}`);
+        if (unknown.length > 0) {
+          add('outlook.citation.unknown-paper', unknown.join(', '), unit.paperKeys ?? []);
+          continue;
+        }
         if (unit.paperKeys) {
           const uncited = named.filter((k) => !unit.paperKeys!.includes(k));
           if (uncited.length > 0) {
-            fail(
-              `${unit.field} names ${uncited.join(', ')} but cites ${unit.paperKeys.join(', ')}`,
-            );
+            add('outlook.citation.uncited-paper', uncited.join(', '), unit.paperKeys, 'CITED');
+            continue;
           }
         }
         const targets = unit.paperKeys ? (named.length > 0 ? named : unit.paperKeys) : null;
-        unsupported.push(
-          ...findUnsupportedNumericClaims(
-            [{ field, text: sentence }],
-            targets ? targets.map((k) => sources.get(k)!.numbers).join('\n') : allNumbers,
-            'tr',
-          ),
+        const unsupported = findUnsupportedNumericClaims(
+          [{ field, text: sentence }],
+          targets ? targets.map((k) => sources.get(k)!.numbers).join('\n') : allNumbers,
+          'tr',
         );
+        if (unsupported.length > 0) {
+          numeric.push(...unsupported);
+          add(
+            'outlook.grounding.numeric',
+            [...new Set(unsupported.map((c) => c.raw))].join(', '),
+            targets ?? allKeys,
+            targets ? basis : 'UNATTRIBUTED',
+          );
+        }
         for (const key of targets ?? allKeys) {
           const [absence] = findAbsenceInferences([sentence], sources.get(key)!.statements);
           if (absence) {
-            fail(
-              `conclusion drawn from data the sources do not report (${absence.partition} reported): "${absence.sentence.slice(0, 200)}"`,
-            );
+            add('outlook.grounding.absence-inference', absence.partition, [key]);
+            break;
           }
         }
         if (!(targets ?? allKeys).some((k) => sources.get(k)!.abstractOnly)) continue;
-        const [overreach] = studyScopeViolations([sentence], {
+        // The papers a negated statement is about: those named inside the statement itself,
+        // else the unit's targets; in a field without citations, only papers the sentence names.
+        const groups = [...sentence.toLocaleLowerCase('tr').matchAll(KEY_GROUP)].map((m) =>
+          [...m[0].matchAll(PAPER_MENTION_LOWER)].map((k) => `P${k[1]}`),
+        );
+        const aboutOf = (segment: string): string[] => {
+          const local = [...segment.matchAll(PAPER_MENTION_LOWER)].map((m) => `P${m[1]}`);
+          if (local.length === 0) return targets ?? named;
+          // "P1 ve P2 deneysel bulgu içermiyor": the list separator leaves "p2 ..." as the
+          // segment, but both papers are its subject.
+          const coordinated = groups.filter((g) => g.some((k) => local.includes(k))).flat();
+          return [...new Set([...local, ...coordinated])];
+        };
+        for (const overreach of studyScopeViolations([sentence], {
           licensed: (segment) => {
-            if (targets === null) return false; // unattributed: never licensed by guessing
-            // A paper named inside the negated statement itself is what it is about.
-            const local = [...segment.matchAll(PAPER_MENTION_LOWER)].map((m) => `P${m[1]}`);
-            return (local.length > 0 ? local : targets).every((k) => {
+            const about = aboutOf(segment);
+            if (about.length === 0) return false; // unattributed and unnamed: never guessed
+            return about.every((k) => {
               const source = sources.get(k);
-              if (!source || !targets.includes(k)) return false;
+              if (!source || (targets && !targets.includes(k))) return false;
               return !source.abstractOnly || licensedByExplicitNegative(segment, source.negatives);
             });
           },
-        });
-        if (overreach) {
-          fail(
-            `absence in an abstract stated as absence in the study (write "özette ..."): "${overreach.sentence.slice(0, 200)}"`,
+        })) {
+          const about = aboutOf(overreach.segment);
+          add(
+            'outlook.grounding.study-scope',
+            overreach.segment,
+            about.length > 0 ? about : [],
+            about.length > 0 ? basis : 'UNATTRIBUTED',
           );
         }
       }
     }
   }
-  if (unsupported.length > 0) {
-    fail(`numbers not present in the analyses: ${describeUnsupportedClaims(unsupported)}`);
-  }
+  return { violations, omitted, numeric };
 }
 
 /**

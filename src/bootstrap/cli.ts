@@ -48,10 +48,14 @@ import { runPdfSmoke } from './pdf-smoke';
  *   article:trial --user <u> --date <d> (--analysis <id> | --match <title>) [--execute]
  *                       (one article, exact production inputs; dry run unless --execute)
  *   publication:recover --user <u> --date <d> [--execute [--reason "<text>"]]
+ *                       (exhausted edition: dry run by default; --execute = one audited recovery)
  *   publication:resume-outlook --user <u> --date <d> [--execute [--reason "<text>"]]
  *                       (OUTLOOK blocked by the obsolete-schema grammar rejection; dry run by default)
- *   outlook:trial --user <u> --date <d> [--execute]   (one Ufuk Raporu call; result reused by prepare)
- *                       (exhausted edition: dry run by default; --execute = one audited recovery)
+ *   outlook:trial --user <u> --date <d> [--execute]   (one Ufuk Raporu attempt: generation + at most one
+ *                       targeted repair, or a repair of the stored draft; result reused by prepare)
+ *   outlook:drafts --user <u> --date <d>              (read-only: generation, drafts, diagnostics, plan)
+ *   outlook:repair --user <u> --date <d> [--execute]  (stored draft only: revalidate (no call) or one
+ *                       targeted repair; never a new generation; dry run by default)
  *   issue:preview (--issue <id> | --user <u> --date <d>) [--out <file.pdf>|-] (read-only, no Claude)
  *   delivery:send --user <username|email> --date 2026-11-24      (real send; opt-in + READY required)
  *   delivery:resolve --delivery <id> --as SENT|RETRY             (operator decision for UNKNOWN)
@@ -247,8 +251,9 @@ export const cliCommands: Record<string, Command> = {
       plan: result.plan,
     };
   },
-  // Ufuk Raporu for an edition's written articles: dry run by default; --execute = ONE real call
-  // through the normal outlook path (a valid report is cached and reused by preparation).
+  // Ufuk Raporu for an edition's written articles: dry run by default; --execute = ONE attempt
+  // through the normal outlook path (a generation and at most one targeted repair, or a repair of
+  // the stored draft; a valid report is cached and reused by preparation).
   'outlook:trial': async (app, args) => {
     const userId = await requireUser(app, args);
     const date = requireDate(args);
@@ -257,6 +262,27 @@ export const cliCommands: Record<string, Command> = {
       .trialOutlook(userId, date, args.execute === 'true');
     const outcome = !report.executed ? 'OK' : report.result?.outcome === 'VALID' ? 'OK' : 'FAILED';
     return { outcome, mode: report.executed ? 'EXECUTE' : 'DRY_RUN', ...report };
+  },
+  'outlook:drafts': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    const view = await app.get(PublicationService).inspectOutlookDrafts(userId, date);
+    return { outcome: 'OK', ...view };
+  },
+  'outlook:repair': async (app, args) => {
+    const userId = await requireUser(app, args);
+    const date = requireDate(args);
+    const report = await app
+      .get(PublicationService)
+      .repairOutlook(userId, date, args.execute === 'true');
+    const outcome = report.refusal
+      ? 'NOT_RECOVERABLE'
+      : !report.executed
+        ? 'OK'
+        : report.result?.outcome === 'VALID'
+          ? 'OK'
+          : 'FAILED';
+    return { outcome, mode: args.execute === 'true' ? 'EXECUTE' : 'DRY_RUN', ...report };
   },
   'publication:status': async (app, args) => {
     const userId = await requireUser(app, args);

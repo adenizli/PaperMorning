@@ -753,3 +753,82 @@ jq '{outcome, reason, issueId, attempts, outlookResume, omitted, edition}' resum
     FROM outlook_generation ORDER BY updated_at;"'
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
 ```
+
+## 27. Ufuk Raporu taslakları ve hedefli onarım (doğrulayıcı citation-1.r2)
+
+citation-1 ile yapılan iki gerçek Ufuk Raporu üretimi sağlayıcıda tamamlandı (sonuncusu 16.016 girdi / 5.120 çıktı token, `end_turn`). Buna rağmen ikisi de yerelde tek bir cümle yüzünden reddedildi ve raporun tamamı atıldı.
+
+**Tanı:**
+- **"Okyanus koşullarının gerçekçiliği doğrulanmadıkça saha güveni sınırlı":** bir koşul cümlesidir. Kalıp, "doğrulan" + "madı" ekini bulgu sanıyordu ("doğrulanmadıkça" = doğrulanmadığı sürece). Cümle hangi alanda olursa olsun reddediliyordu.
+- **"P2 ise deneysel bulgu içermiyor.":** P2'ye atıf yapan iddialarda zaten kabul ediliyordu; havuzlama yoktu. P2'ye atıf yapmayan bir iddiada farklı bir hata verirdi ("names P2 but cites …"). Kayıtlı hata mesajı ise yalnızca atıfsız alanlarda üretilir: gelişme (`direction`, `uncertainties`, `falsifiers`), sonraki adım, teaser ve boşluklar (`gap*`). Sağlayıcı çıktısı saklanmadığından kesin alan kaydedilemedi.
+
+**Değişenler:**
+- **Koşul ve öneri:** "-madıkça", "-mediyse", "-mamışsa", "-mıyorsa", "-madığında", "-madığı sürece/takdirde" ile öneri ve hipotezler ("sınanmalı", "test edilmesi gerekir") olumsuz bulgu sayılmaz. Bulgu biçimleri reddedilmeye devam eder: "doğrulanmadı", "-madığı için", "-madığı halde", "-madığını belirtiyor".
+- **Açık atıf:** atıfsız bir alanda makaleyi adıyla anan cümle ("P2 ise …") o makalenin kendi açık beyanıyla denetlenir. Adsız olumsuzluk ("Çalışma deneysel bulgu içermiyor") ve kendi beyanı olmayan makaleler reddedilir. "P1 ve P2 …" gibi bağlı öznelerin her biri beyan etmelidir; bu, citation-1'deki bir açığı da kapatır.
+- **Yapılandırılmış teşhis:** yapısal hata ilk hatada durur ve onarılamaz. Cümle düzeyindeki ihlaller sınırlı olarak toplanır (en fazla 20). Her ihlal kural kimliği, rapor ve yanıt yolu, atıflar, anılan makaleler, kanıt kapsamı ve kısa rehber taşır. Tek satırlık hata mesajının biçimi aynı kalır.
+- **Taslaklar (`outlook_draft`):** her ayrıştırılmış sağlayıcı çıktısı doğrulamadan önce saklanır. Yazma işlemleri talep belirteciyle korunur. Deneme başına en fazla iki taslak yazılır, boyut ve saklama süresi sınırlıdır (30 gün). İstem, kimlik bilgisi veya akıl yürütme saklanmaz. Geçersiz taslak asla yayımlanmaz: yalnızca tümüyle doğrulanmış rapor `outlook_generation.report` alanına yazılır.
+- **Hedefli onarım (`outlook-repair-1`):**
+  - Yalnızca cümle düzeyinde hata varsa, tek ve küçük bir çağrı yalnızca hatalı alanları yeniden yazar. İstek yalnızca o alanları ve ilgili makalelerin kanıtını içerir.
+  - Değiştirilebilecek yollar beyaz listededir. Beklenmeyen yol, atıf veya yapı değişikliği, bilinmeyen ya da atıfsız makale, kontrol karakteri ya da aşırı uzun metin yamanın tamamını reddettirir.
+  - Uygulanan yamadan sonra raporun tamamı yeniden doğrulanır.
+- **Maliyet:**
+  - İlk seferde geçerli çıktı: 1 çağrı. Deneme başına en fazla 2 çağrı (üretim + 1 onarım). Önceki taslak onarılabilirse yalnızca 1 onarım çağrısı.
+  - Mevcut validatörün kabul ettiği saklı taslak, çağrısız ve deneme harcamadan tamamlanır.
+  - Bütçe denemeden önce kontrol edilir; yetersiz bütçe deneme harcamaz.
+  - 3 deneme sınırı ve 2 $ günlük bütçe değişmedi.
+- **Sürüm:** doğrulayıcı revizyonu `citation-1.r2` parmak izine girmez. Yalnızca kanıtlanmış yanlış pozitifler kaldırıldı, dolayısıyla deneme sayıları sıfırlanmadı. İstem, şema 4, `medium` çaba ve PDF düzeni aynıdır.
+
+Yeni komutlar:
+- `outlook:drafts` (salt okunur): üretim, taslaklar, teşhis ve planlanan eylem (`REUSE`, `REVALIDATE`, `REPAIR`, `GENERATE`, `EXHAUSTED`).
+- `outlook:repair [--execute]`: yalnızca saklı taslağı yeniden doğrular ya da tek onarım çağrısı yapar; asla yeni üretim yapmaz.
+- `outlook:trial --execute`: normal yol; bir deneme.
+
+**Geri kazanım:** üretimdeki reddedilmiş çıktılar saklanmamıştı ve geri kazanılamaz. citation-1 üretiminde 2/3 deneme kullanıldı. Kalan tek deneme: **bir yeni üretim + en fazla bir hedefli onarım**.
+
+Onay, deploy ve migration sonrası (2026-11-29, okur `adenizli`):
+
+```bash
+# 0. Migration: OutlookDrafts "[X]" olmalı
+"${DC[@]}" exec -T server node node_modules/typeorm/cli.js migration:show -d dist/service/persistence/data-source.js | tail -n 3
+
+# 1. Salt okunur: deneme sayısı ve plan (Claude yok, yazma yok)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:drafts --user adenizli --date 2026-11-29 \
+  | jq '{outcome, fingerprint, generation, plannedAction, plannedReason, callsIfExecuted, plannedWorstCaseUsd, inputBytes, drafts}'
+# Beklenen: generation.status=FAILED, attempts=2, maxAttempts=3, drafts=[], plannedAction=GENERATE, callsIfExecuted={min:1,max:2}
+# attempts=3 veya plannedAction=EXHAUSTED ise DURUN ve bildirin (ek deneme yok).
+
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  | jq '{outcome, resumable, refusals, current, articleCallsIfExecuted, outlookCallsIfExecuted, budget}'
+# Beklenen: resumable=true, articleCallsIfExecuted=0, outlookCallsIfExecuted=2, current.plannedAction=GENERATE
+
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 \
+  | jq '{contract, feedbackIncluded, plannedAction, callsIfExecuted, plannedWorstCaseUsd, current}'
+# Beklenen: contract.validatorRevision=citation-1.r2, feedbackIncluded=true
+
+# 2. TEK ücretli deneme (onaydan sonra): üretim + gerekirse tek onarım; geçerli rapor önbelleğe yazılır
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 --execute \
+  > outlook-trial-drafts-2026-11-29.json; echo "exit=$?"
+jq '{outcome, result: (.result | {outcome, action, draftRevision, calls, repair, error})}' outlook-trial-drafts-2026-11-29.json
+# Yalnızca result.outcome=VALID ise devam edin. Değilse DURUN: teşhis için 3. adım, resume YOK.
+
+# 3. Taslakları inceleyin (salt okunur; tam taslak metni basılmaz)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:drafts --user adenizli --date 2026-11-29 \
+  | jq '{plannedAction, generation, drafts: [.drafts[] | {revision, parentRevision, kind, attempt, status, validatorRevision, usage, patchedPaths, violations: [.diagnostics.violations[]? | {rule, field, path, sentence, evidence}]}]}'
+# Beklenen (VALID ise): plannedAction=REUSE, generation.status=COMPLETED
+
+# 4. Denetimli devam: Claude çağrısı yok (rapor önbellekten, yazılar yeniden kullanılır)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  | jq '{resumable, outlookCallsIfExecuted, articleCallsIfExecuted}'    # beklenen: true, 0, 0
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+  --execute --reason "2026-11-29: persistent drafts and targeted repair (citation-1.r2)" \
+  > resume-outlook-drafts-2026-11-29.json; echo "exit=$?"
+jq '{outcome, reason, issueId, attempts, outlookResume, omitted}' resume-outlook-drafts-2026-11-29.json
+
+# Doğrulama (salt okunur)
+"${DC[@]}" exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "
+  SELECT left(g.fingerprint, 12), g.status, g.attempt_count, d.revision, d.kind, d.status, d.attempt, d.validator_revision
+    FROM outlook_generation g LEFT JOIN outlook_draft d ON d.generation_id = g.id ORDER BY g.updated_at, d.revision;"'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+```
+
+Not: Bir taslak onarılabilir durumdaysa ve deneme hakkı kalmışsa, `outlook:repair --execute` yeni üretim yapmadan yalnızca tek bir onarım çağrısı yapar. Deneme hakkı bittiyse ve saklı taslak güncel doğrulayıcıdan geçiyorsa, aynı komut çağrısız tamamlar (`REVALIDATE`). Geri alma: önceki SHA'ya dönmek yeterlidir. `outlook_draft` tablosunu eski kod okumaz.

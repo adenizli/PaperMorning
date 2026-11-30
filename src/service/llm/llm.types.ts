@@ -3,6 +3,8 @@ export enum LlmTask {
   PAPER_ANALYSIS = 'PAPER_ANALYSIS',
   ARTICLE_WRITING = 'ARTICLE_WRITING',
   OUTLOOK = 'OUTLOOK',
+  /** Targeted repair of a failing Ufuk Raporu draft (same model as OUTLOOK). */
+  OUTLOOK_REPAIR = 'OUTLOOK_REPAIR',
 }
 
 export type LlmErrorKind =

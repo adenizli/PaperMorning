@@ -182,7 +182,7 @@ describe('outlook grammar rejection and resume (PostgreSQL)', () => {
       resumable: true,
       databaseWrites: 0,
       articleCallsIfExecuted: 0,
-      outlookCallsIfExecuted: 1,
+      outlookCallsIfExecuted: 2, // upper bound: one generation and at most one targeted repair
       papers: [{ paperKey: 'P1' }, { paperKey: 'P2' }],
       rejected: { promptVersion: 'outlook-v4' },
       run: { stage: 'OUTLOOK', errorKind: 'REQUEST_REJECTED', retryable: false, attempts: 3 },

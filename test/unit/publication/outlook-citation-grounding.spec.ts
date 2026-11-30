@@ -116,8 +116,26 @@ describe('citation-aware Outlook grounding (citation-1)', () => {
       ['P1'],
       ['P1', 'P2'],
     ) as Record<string, unknown>;
-    report.teaser = 'P2 deneysel bulgu içermiyor.'; // no structured citation in the teaser
-    expect(run(report, edition())).toThrow(SCOPE);
+    // A free field (no structured citation) is never attributed by guessing: unnamed negatives,
+    // and named papers that do not state the negative themselves, stay rejected.
+    for (const teaser of [
+      'Çalışma deneysel bulgu içermiyor.',
+      'P1 deneysel bulgu içermiyor.', // P1 is empirical
+      'P1 ve P2 deneysel bulgu içermiyor.', // every named paper must state it
+    ]) {
+      expect(run({ ...report, teaser }, edition())).toThrow(SCOPE);
+    }
+  });
+
+  it('validator r2: a free-field sentence that NAMES the paper is judged by that paper', () => {
+    // Production 2026-11-29, third rejection: an explicit, reader-visible attribution (P-keys
+    // are printed in every article kicker) to a paper whose own abstract states the negative.
+    const report = withEvidence(
+      'Yazarlar daha düşük hesaplama maliyeti bildiriyor.',
+      ['P1'],
+      ['P1', 'P2'],
+    ) as Record<string, unknown>;
+    expect(run({ ...report, teaser: 'P2 deneysel bulgu içermiyor.' }, edition())).not.toThrow();
   });
 
   it('legitimate multi-paper synthesis: per-paper attribution and scoped absence pass', () => {
