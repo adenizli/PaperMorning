@@ -15,6 +15,7 @@ import { PreferenceService } from '../domain/account/service/preference.service'
 import { FeedbackController } from '../domain/publication/controller/feedback.controller';
 import { PublicationController } from '../domain/publication/controller/publication.controller';
 import { IssueService } from '../domain/publication/service/issue.service';
+import { PublicationService } from '../domain/publication/service/publication.service';
 import { DatabaseHealthService } from '../service/persistence/database-health.service';
 import { createOpenApiDocument, serializeOpenApi } from './openapi';
 
@@ -38,6 +39,7 @@ const INJECTED: Type[] = [
   AccountService,
   PreferenceService,
   IssueService,
+  PublicationService,
   DatabaseHealthService,
 ];
 

@@ -160,6 +160,22 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     expect(list.body).toHaveLength(1);
     conforms('GET', '/api/issues', await http().get('/api/issues'), 401);
 
+    const firstPath = '/api/issues/first';
+    const first = await http().get(firstPath).set('Cookie', cookie);
+    conforms('GET', firstPath, first, 200);
+    expect(first.body).toEqual({ state: 'READY', issueId: id });
+    conforms('GET', firstPath, await http().get(firstPath), 401);
+    const start = await http().post(firstPath).set('Cookie', cookie);
+    conforms('POST', firstPath, start, 202);
+    expect(start.body).toEqual({ state: 'READY', issueId: id });
+    conforms('POST', firstPath, await http().post(firstPath), 401);
+    conforms(
+      'POST',
+      firstPath,
+      await http().post(firstPath).set('Cookie', cookie).set('Origin', 'https://evil.example'),
+      403,
+    );
+
     const issue = await http().get(`/api/issues/${id}`).set('Authorization', bearer);
     conforms('GET', '/api/issues/{id}', issue, 200);
     expect(issue.body.content.schemaVersion).toBe(4);

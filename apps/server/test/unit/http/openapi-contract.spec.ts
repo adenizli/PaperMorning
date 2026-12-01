@@ -51,6 +51,7 @@ describe('OpenAPI contract (contracts/openapi.json)', () => {
     expect(ops.map(([m, p, o]) => `${m.toUpperCase()} ${p} ${o.operationId}`).sort()).toEqual([
       'GET /api/health getHealth',
       'GET /api/issues listIssues',
+      'GET /api/issues/first getFirstIssueStatus',
       'GET /api/issues/{id} getIssue',
       'GET /api/issues/{id}/pdf downloadIssuePdf',
       'GET /api/me getMe',
@@ -59,6 +60,7 @@ describe('OpenAPI contract (contracts/openapi.json)', () => {
       'POST /api/auth/login login',
       'POST /api/auth/logout logout',
       'POST /api/auth/register registerUser',
+      'POST /api/issues/first startFirstIssue',
       'PUT /api/issues/{id}/feedback/{contentKey} voteOnContent',
       'PUT /api/preferences replacePreferences',
     ]);

@@ -15,6 +15,7 @@ import {
   localCatalog,
   readyList,
   startingPreferences,
+  summarize,
 } from '../fixtures';
 
 export const storedPdf = Buffer.from('%PDF-1.7\n% PaperMorning download test fixture\n%%EOF\n');
@@ -28,7 +29,15 @@ export async function fixtureApi(page: Page) {
     [alice.id, structuredClone(startingPreferences)],
   ]);
   const feedback = new Map<string, FeedbackValue>();
-  const state = { expired: false, issueFailure: false, sessionFailure: false, pdfFailure: false };
+  const firstRequested = new Set<string>();
+  const state = {
+    expired: false,
+    issueFailure: false,
+    sessionFailure: false,
+    pdfFailure: false,
+    firstIssueReady: false,
+    firstIssueStarts: 0,
+  };
   let nextId = 100;
 
   await page.route('**/api/**', async (route) => {
@@ -115,12 +124,40 @@ export async function fixtureApi(page: Page) {
       return json(updated);
     }
 
+    const firstIssue: Issue | undefined =
+      state.firstIssueReady && firstRequested.has(account.id)
+        ? {
+            ...current,
+            id: account.id,
+            content: {
+              ...current.content,
+              issueNumber: 1,
+              edition: current.content.edition && { ...current.content.edition, number: 1 },
+            },
+          }
+        : undefined;
+    if (pathname === '/api/issues/first') {
+      const status = method === 'POST' ? 202 : 200;
+      if (firstIssue) return json({ state: 'READY', issueId: firstIssue.id }, status);
+      if (firstRequested.has(account.id)) return json({ state: 'PREPARING' }, status);
+      if (!preferences.get(account.id)?.topics.length)
+        return json({ state: 'SELECT_TOPICS' }, status);
+      if (method === 'POST') {
+        firstRequested.add(account.id);
+        state.firstIssueStarts++;
+        return json({ state: 'PREPARING' }, status);
+      }
+      return json({ state: 'AVAILABLE' });
+    }
+    const editions =
+      account.id === alice.id ? [current, historical] : firstIssue ? [firstIssue] : [];
     if (pathname === '/api/issues')
-      return state.issueFailure ? route.abort() : json(account.id === alice.id ? readyList : []);
+      return state.issueFailure
+        ? route.abort()
+        : json(account.id === alice.id ? readyList : editions.map(summarize));
     if (!pathname.startsWith('/api/issues/')) return missing();
     const [id, action, key] = pathname.slice('/api/issues/'.length).split('/');
-    if (account.id !== alice.id) return missing();
-    const issue = [current, historical].find((edition) => edition.id === id);
+    const issue = editions.find((edition) => edition.id === id);
     if (!issue) return missing();
 
     if (action === 'pdf') {

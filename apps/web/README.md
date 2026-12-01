@@ -39,6 +39,11 @@ ve öngörülen maliyeti mevcut bütçeye sığdırır. Yayımlanmış sayılar 
 `PUBLICATION_MAX_ARTICLES` kurulum tavanıdır ve 1–15 arası değer alır.
 Varsayılan tavan 15'tir.
 
+Yeni okur kayıt sonrası en az bir konu seçip **Kaydet ve ilk sayımı hazırla**
+düğmesini kullanabilir. İlk sayı, günlük hazırlık saati ve e-posta tercihinden
+bağımsız olarak başlatılır. Son Sayı ekranı sunucudaki hazırlığı takip eder ve
+dergi hazır olduğunda kapağı açar.
+
 ## Oturum ve CSRF
 
 - Tarayıcı oturumu, varsayılan adı `pm_session` olan, `/api` yoluyla sınırlı,

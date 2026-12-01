@@ -169,6 +169,15 @@ export class IssueRepositoryService {
     }));
   }
 
+  async findFirstReadyId(userId: string): Promise<string | null> {
+    const issue = await this.repo.findOne({
+      select: { id: true },
+      where: { userId, status: IssueStatus.READY },
+      order: { issueDate: 'ASC' },
+    });
+    return issue?.id ?? null;
+  }
+
   countForUser(userId: string): Promise<number> {
     return this.repo.countBy({ userId });
   }

@@ -1,11 +1,34 @@
-import { ApiProperty, ApiSchema } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import type { FeedbackModel, FeedbackValue } from '../../model/feedback.model';
+import {
+  FIRST_ISSUE_FAILURES,
+  FIRST_ISSUE_STATES,
+  type FirstIssueStatus,
+} from '../../model/first-issue.model';
 import { IssueStatus, IssueSummary } from '../../model/issue.model';
 import { IssueContentDto } from './issue-content.dto';
 
 /** OpenAPI response shapes of the issue and feedback endpoints. */
 
 export const FEEDBACK_VALUES: FeedbackValue[] = [1, -1];
+
+@ApiSchema({ name: 'FirstIssueStatus' })
+export class FirstIssueStatusDto implements FirstIssueStatus {
+  @ApiProperty({ enum: FIRST_ISSUE_STATES, enumName: 'FirstIssueState' })
+  state!: FirstIssueStatus['state'];
+
+  @ApiPropertyOptional({ type: String, format: 'uuid' })
+  issueId?: string;
+
+  @ApiPropertyOptional({ enum: FIRST_ISSUE_FAILURES, enumName: 'FirstIssueFailure' })
+  failure?: FirstIssueStatus['failure'];
+
+  @ApiPropertyOptional()
+  canRetry?: boolean;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', nullable: true })
+  retryAt?: Date | null;
+}
 
 @ApiSchema({ name: 'IssueSummary' })
 export class IssueSummaryDto implements IssueSummary {

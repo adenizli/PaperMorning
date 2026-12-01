@@ -118,8 +118,11 @@ test('captures every reader screen and follows issue navigation', async ({ page 
   await capture(page, info, '07-preferences');
 });
 
-test('registers, shows errors and restores the new cookie session', async ({ page, context }) => {
-  await fixtureApi(page);
+test('registers a new reader and opens their first issue after a reload', async ({
+  page,
+  context,
+}) => {
+  const { state, preferences } = await fixtureApi(page);
   await page.goto('/register');
   await page.getByRole('button', { name: 'Hesap oluştur', exact: true }).click();
   await expect(page.getByText('En az 3 karakter girin.')).toBeVisible();
@@ -157,6 +160,28 @@ test('registers, shows errors and restores the new cookie session', async ({ pag
     .getByRole('link', { name: 'Son Sayı' })
     .click();
   await expect(page.getByRole('heading', { name: 'İlk sayınız henüz yayımlanmadı' })).toBeVisible();
+  await page.getByRole('link', { name: 'Araştırma konularını seç' }).click();
+  const start = page.getByRole('button', { name: 'Kaydet ve ilk sayımı hazırla' });
+  await start.click();
+  await expect(page.getByText('İlk sayınız için en az bir araştırma konusu seçin.')).toBeVisible();
+  await page.getByLabel('Radyo frekansı (RF)', { exact: true }).check();
+  await page.getByLabel('Kontrol sistemleri', { exact: true }).check();
+  await start.click();
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'İlk sayınız hazırlanıyor' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'İlk sayınız hazırlanıyor' })).toBeVisible();
+  expect(state.firstIssueStarts).toBe(1);
+  const saved = [...preferences.values()].find(({ reader }) => reader.userId !== alice.id);
+  expect(saved?.topics.map(({ topicKey }) => topicKey)).toEqual([
+    'radio-frequency',
+    'control-systems',
+  ]);
+  expect(saved?.reader.dailyEmailEnabled).toBe(false);
+  state.firstIssueReady = true;
+  await expect(page.getByRole('link', { name: 'Kapak dosyasını oku' })).toBeVisible();
+  await page.getByRole('link', { name: 'Kapak dosyasını oku' }).click();
+  await expect(page.getByRole('heading', { name: lead.headline, exact: true })).toBeVisible();
 });
 
 test('restores an intended route through expiry and isolates accounts and logout', async ({

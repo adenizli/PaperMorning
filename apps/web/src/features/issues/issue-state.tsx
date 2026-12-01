@@ -2,9 +2,10 @@ import { useParams } from 'react-router-dom';
 import { isIssueId } from '../../lib/routes';
 import type { ReactNode } from 'react';
 import { useReaderData } from '../../app/reader-layout';
-import { Missing, Notice, Retry, TextLink } from '../../components/editorial';
+import { Missing, Notice, Retry } from '../../components/editorial';
 import { apiStatus } from '../../lib/api';
 import type { Issue } from '@papermorning/api-client';
+import { FirstIssueNotice } from './first-issue-notice';
 
 export function IssueUnavailable({
   home = false,
@@ -34,14 +35,7 @@ export function IssueUnavailable({
           Bağlantınızı kontrol edip yeniden deneyin.
         </Notice>
       );
-    return (
-      <Notice
-        title="İlk sayınız henüz yayımlanmadı"
-        action={<TextLink to="/settings">Araştırma tercihlerinizi gözden geçirin</TextLink>}
-      >
-        İlgi alanlarınıza göre hazırlanan ilk sayı yayımlandığında burada yer alacak.
-      </Notice>
-    );
+    return <FirstIssueNotice />;
   }
   const status = apiStatus(issueQuery.error);
   if (status === 400 || status === 404) return <Missing title="Bu sayı bulunamadı" />;

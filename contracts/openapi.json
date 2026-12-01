@@ -274,6 +274,94 @@
         ]
       }
     },
+    "/api/issues/first": {
+      "get": {
+        "operationId": "getFirstIssueStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstIssueStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "The reader's first issue status",
+        "tags": [
+          "issues"
+        ]
+      },
+      "post": {
+        "operationId": "startFirstIssue",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstIssueStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Start the reader's first issue using saved topics",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{id}": {
       "get": {
         "operationId": "getIssue",
@@ -1202,6 +1290,58 @@
         "enum": [
           1,
           -1
+        ]
+      },
+      "FirstIssueFailure": {
+        "type": "string",
+        "enum": [
+          "NO_ELIGIBLE_RESEARCH",
+          "BUDGET_EXCEEDED",
+          "PREPARATION_FAILED"
+        ]
+      },
+      "FirstIssueState": {
+        "type": "string",
+        "enum": [
+          "SELECT_TOPICS",
+          "AVAILABLE",
+          "PREPARING",
+          "READY",
+          "FAILED"
+        ]
+      },
+      "FirstIssueStatus": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FirstIssueState"
+              }
+            ]
+          },
+          "issueId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "failure": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FirstIssueFailure"
+              }
+            ]
+          },
+          "canRetry": {
+            "type": "boolean"
+          },
+          "retryAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "state"
         ]
       },
       "FrontPage": {

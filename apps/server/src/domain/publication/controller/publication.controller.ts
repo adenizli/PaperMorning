@@ -1,12 +1,30 @@
-import { Controller, Get, Header, Param, ParseUUIDPipe, StreamableFile } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  StreamableFile,
+} from '@nestjs/common';
+import {
+  ApiAcceptedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
 import { AuthenticatedUser, CurrentUser } from '../../../common/http/authenticated-user';
 import { ApiAuthenticated, ApiErrors } from '../../../common/http/openapi';
 import type { FeedbackValue } from '../model/feedback.model';
+import type { FirstIssueStatus } from '../model/first-issue.model';
 import type { IssueContentModel } from '../model/issue-content.model';
 import type { IssueSummary } from '../model/issue.model';
 import { IssueService } from '../service/issue.service';
-import { IssueResponseDto, IssueSummaryDto } from './dto/issue.dto';
+import { PublicationService } from '../service/publication.service';
+import { FirstIssueStatusDto, IssueResponseDto, IssueSummaryDto } from './dto/issue.dto';
 
 const ISSUE_ID = { name: 'id', format: 'uuid', description: "The reader's own issue." };
 
@@ -24,13 +42,37 @@ export interface IssueResponse {
 @ApiAuthenticated()
 @Controller('issues')
 export class PublicationController {
-  constructor(private readonly issues: IssueService) {}
+  constructor(
+    private readonly issues: IssueService,
+    private readonly publications: PublicationService,
+  ) {}
 
   @ApiOperation({ operationId: 'listIssues', summary: "The reader's published (READY) issues" })
   @ApiOkResponse({ type: IssueSummaryDto, isArray: true })
   @Get()
   list(@CurrentUser() user: AuthenticatedUser): Promise<IssueSummary[]> {
     return this.issues.listForUser(user.id);
+  }
+
+  @ApiOperation({ operationId: 'getFirstIssueStatus', summary: "The reader's first issue status" })
+  @ApiOkResponse({ type: FirstIssueStatusDto })
+  @Get('first')
+  @Header('Cache-Control', 'private, no-store')
+  getFirstIssue(@CurrentUser() user: AuthenticatedUser): Promise<FirstIssueStatus> {
+    return this.publications.firstIssue(user.id);
+  }
+
+  @ApiOperation({
+    operationId: 'startFirstIssue',
+    summary: "Start the reader's first issue using saved topics",
+  })
+  @ApiAcceptedResponse({ type: FirstIssueStatusDto })
+  @ApiErrors(403)
+  @Post('first')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Header('Cache-Control', 'private, no-store')
+  startFirstIssue(@CurrentUser() user: AuthenticatedUser): Promise<FirstIssueStatus> {
+    return this.publications.firstIssue(user.id, true);
   }
 
   @ApiOperation({

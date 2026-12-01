@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Check, Save } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useFieldArray, useForm } from 'react-hook-form';
-import { useBeforeUnload, useBlocker, useLocation } from 'react-router-dom';
+import { useBeforeUnload, useBlocker, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { useDocumentTitle } from '../../app/route-effects';
@@ -15,6 +15,7 @@ import {
 } from '@papermorning/api-client';
 import { apiStatus } from '../../lib/api';
 import type { Preferences, UpdatePreferencesRequest, TopicCatalog } from '@papermorning/api-client';
+import { useBeginFirstIssue } from '../issues/use-start-first-issue';
 
 const priorities = { LOW: 'Düşük', MEDIUM: 'Orta', HIGH: 'Yüksek' } as const;
 const knowledge = { BEGINNER: 'Başlangıç', INTERMEDIATE: 'Orta', ADVANCED: 'İleri' } as const;
@@ -81,12 +82,16 @@ function UnsavedDialog({ blocker }: { blocker: ReturnType<typeof useBlocker> }) 
 function PreferencesForm({
   preferences,
   catalog,
+  onboarding,
 }: {
   preferences: Preferences;
   catalog: TopicCatalog;
+  onboarding: boolean;
 }) {
   const cache = useQueryClient();
+  const navigate = useNavigate();
   const mutation = useReplacePreferences();
+  const begin = useBeginFirstIssue();
   const { topics, languages } = catalog;
   const supported = new Set<string>(topics.map(({ key }) => key));
   const schema = z.object({
@@ -110,6 +115,7 @@ function PreferencesForm({
           knowledgeLevel: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']),
         }),
       )
+      .min(onboarding ? 1 : 0, 'İlk sayınız için en az bir araştırma konusu seçin.')
       .max(topics.length, 'En fazla katalogdaki konu sayısı kadar seçim yapabilirsiniz.'),
   });
   const {
@@ -146,6 +152,18 @@ function PreferencesForm({
             ? 'Tercihlerinizi kontrol edin. Saat dilimi ve konu seçimleri geçerli olmalıdır.'
             : 'Tercihler kaydedilemedi. Bağlantınızı kontrol edip yeniden deneyin.',
       });
+      return;
+    }
+
+    if (onboarding) {
+      try {
+        await begin.mutateAsync();
+        void navigate('/', { replace: true });
+      } catch {
+        setError('root', {
+          message: 'Tercihler kaydedildi. İlk sayı başlatılamadı. Yeniden deneyin.',
+        });
+      }
     }
   });
 
@@ -222,7 +240,9 @@ function PreferencesForm({
           </div>
           {errors.topics && (
             <p className="inline-error" role="alert">
-              Konu seçimlerini kontrol edin.
+              {errors.topics.message ??
+                errors.topics.root?.message ??
+                'Konu seçimlerini kontrol edin.'}
             </p>
           )}
         </section>
@@ -287,9 +307,17 @@ function PreferencesForm({
               )}
             </p>
           </div>
-          <button className="button" type="submit" disabled={!isDirty || isSubmitting}>
+          <button
+            className="button"
+            type="submit"
+            disabled={(!onboarding && !isDirty) || isSubmitting}
+          >
             <Save aria-hidden="true" />
-            {isSubmitting ? 'Kaydediliyor…' : 'Tercihleri kaydet'}
+            {isSubmitting
+              ? 'İşlem sürüyor…'
+              : onboarding
+                ? 'Kaydet ve ilk sayımı hazırla'
+                : 'Tercihleri kaydet'}
           </button>
         </div>
       </form>
@@ -330,7 +358,11 @@ export function PreferencesPage() {
           Bağlantınızı kontrol edip yeniden deneyin.
         </Notice>
       ) : (
-        <PreferencesForm preferences={preferences.data} catalog={topics.data} />
+        <PreferencesForm
+          preferences={preferences.data}
+          catalog={topics.data}
+          onboarding={state?.onboarding === true}
+        />
       )}
       {state?.onboarding && <TextLink to="/">Son sayı sayfasına git</TextLink>}
     </>
