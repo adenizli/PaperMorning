@@ -83,6 +83,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: OpenAPI contract is current (contracts/openapi.json; no database, no credentials)
+        run: npm run openapi:check
+
       - name: Unit tests
         run: npm run test:unit
 

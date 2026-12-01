@@ -951,4 +951,6 @@ Depo tek monorepo oldu: sunucu `apps/server` altına taşındı (`@papermorning/
 "${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js pdf:smoke | jq -e '.outcome == "OK"'
 ```
 
+**API belgeleri:** `API_DOCS_ENABLED` üretimde varsayılan olarak kapalıdır (`/api/docs` ve `/api/openapi.json` 404 döner). Kanonik sözleşme depodaki `contracts/openapi.json` dosyasıdır. Açmak gerekirse yalnızca güvenilir ağda ve bilinçli olarak `.env` içinde `API_DOCS_ENABLED=true` ayarlayın. Belge kimlik doğrulaması istemez, ancak sır içermez. `system:check` çıktısındaki `apiDocs.enabled` alanı geçerli durumu gösterir.
+
 Geri alma: önceki SHA'ya dönüp yeniden kurmak yeterlidir. Veri ve volume'ler etkilenmez.

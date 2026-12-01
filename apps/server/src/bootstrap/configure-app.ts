@@ -2,6 +2,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { AppConfig } from '../config/app.config';
+import { setupApiDocs } from './openapi';
 
 /** HTTP conventions shared by the real server and the e2e tests. */
 export function configureApp(app: INestApplication): INestApplication {
@@ -22,6 +23,8 @@ export function configureApp(app: INestApplication): INestApplication {
       transform: true,
     }),
   );
+  // /api/docs and /api/openapi.json only when enabled (off by default in production).
+  if (config.apiDocs.enabled) setupApiDocs(app, config.auth.cookieName);
   app.enableShutdownHooks();
   return app;
 }

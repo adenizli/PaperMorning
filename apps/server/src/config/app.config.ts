@@ -25,7 +25,17 @@ export class AppConfig {
     readonly mail: MailConfig,
     readonly scheduler: SchedulerConfig,
     readonly evidence: EvidenceConfig,
+    readonly apiDocs: ApiDocsConfig,
   ) {}
+}
+
+/**
+ * HTTP API documentation: Swagger UI at /api/docs and the OpenAPI JSON at /api/openapi.json.
+ * Public when enabled (no secrets in it, but it maps the API), so off by default in production;
+ * the canonical contract is the committed contracts/openapi.json.
+ */
+export interface ApiDocsConfig {
+  enabled: boolean;
 }
 
 /**
@@ -399,6 +409,7 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
       retryAfterHours: read.int('DOCUMENT_RETRY_AFTER_HOURS', 24, 1, 24 * 30),
       retentionDays: read.int('DOCUMENT_TEXT_RETENTION_DAYS', 90, 1, 3650),
     },
+    { enabled: read.bool('API_DOCS_ENABLED', nodeEnv !== 'production') },
   );
   if (config.evidence.maxTokensPerArticle > config.evidence.maxTokensPerEdition) {
     read.problems.push(

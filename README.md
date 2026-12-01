@@ -71,6 +71,19 @@ npm start                         # http://localhost:3000/api/health
 | `npm run migration:run` / `migration:revert` / `migration:show` | Derlenmiş `dist/` üzerinden migration yönetimi |
 | `npm run migration:generate -- src/service/persistence/migrations/<Ad>` (yol `apps/server`'a göre) | Entity değişikliğinden migration taslağı üretir (gözden geçirilerek commit edilir) |
 
+### HTTP API sözleşmesi (OpenAPI)
+
+`contracts/openapi.json` sunucunun denetleyicilerinden ve DTO'larından üretilir ve commit edilir. Web istemcisi (`packages/api-client`) bu dosyadan üretilir.
+
+| Komut | Açıklama |
+|---|---|
+| `npm run openapi:generate` | Sözleşmeyi yeniden üretir. Veritabanı, kimlik bilgisi, zamanlayıcı ya da dış servis gerekmez. |
+| `npm run openapi:check` | Dosya koddan farklıysa hata verir (CI) |
+
+- **Belgeler:** `API_DOCS_ENABLED=true` iken Swagger UI `/api/docs`, JSON `/api/openapi.json` adresindedir. Bu ayar üretim dışında varsayılan olarak açık, üretimde kapalıdır.
+- **Uyum testleri:** testler sözleşmenin geçerliliğini, eksiksizliğini, sır içermediğini ve v1–v4 sayı anlık görüntüleriyle uyumunu doğrular. Çalışan uygulamanın her uç noktasının yanıtları da sözleşmeyle katı biçimde karşılaştırılır.
+- **Kimlik doğrulama:** tarayıcıda HttpOnly oturum çerezi (`pm_session`), masaüstünde `Authorization: Bearer`.
+
 ### Docker ile tek komutla (sunucu + PostgreSQL)
 
 ```bash

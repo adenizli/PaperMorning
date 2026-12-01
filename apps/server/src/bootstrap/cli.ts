@@ -606,6 +606,10 @@ export function systemCheck(config: AppConfig, enabledInServer = config.schedule
       articleWriterVersion: ARTICLE_WRITER_VERSION,
     },
     publicBaseUrlConfigured: Boolean(config.publication.publicBaseUrl),
+    apiDocs: {
+      enabled: config.apiDocs.enabled,
+      paths: config.apiDocs.enabled ? ['/api/docs', '/api/openapi.json'] : [],
+    },
   };
 }
 

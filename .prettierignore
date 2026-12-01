@@ -4,3 +4,5 @@ node_modules
 docs
 package-lock.json
 README.md
+# Generated, compared byte for byte by the drift checks
+contracts/openapi.json

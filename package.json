@@ -23,7 +23,9 @@
     "migration:revert": "npm run migration:revert -w @papermorning/server",
     "migration:show": "npm run migration:show -w @papermorning/server",
     "migration:generate": "npm run migration:generate -w @papermorning/server --",
-    "cli": "npm run cli -w @papermorning/server --"
+    "cli": "npm run cli -w @papermorning/server --",
+    "openapi:generate": "npm run openapi:generate -w @papermorning/server",
+    "openapi:check": "npm run openapi:check -w @papermorning/server"
   },
   "devDependencies": {
     "prettier": "^3.10.1"
