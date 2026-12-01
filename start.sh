@@ -2,25 +2,26 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-target="${1:-${PAPERMORNING_SSH_TARGET:-deploy@geveze}}"
+target="${1:-${PAPERMORNING_SSH_TARGET:-}}"
 local_port="${PAPERMORNING_TUNNEL_PORT:-43187}"
-remote_port="${PAPERMORNING_REMOTE_PORT:-3187}"
+remote_port="${PAPERMORNING_REMOTE_PORT:-}"
 
 if [[ "${1:-}" == '-h' || "${1:-}" == '--help' ]]; then
   printf 'Kullanım: ./start.sh [SSH hedefi]\n'
-  printf 'Geveze tünelini ve web arayüzünü açar. Ctrl+C ile durdurun.\n'
+  printf 'Mevcut tüneli kullanır. Yeni tünel için SSH hedefini ve PAPERMORNING_REMOTE_PORT değerini belirtin.\n'
   exit 0
 fi
 if (( $# > 1 )) || [[ "$target" == -* || "$target" == *[[:space:]]* ]]; then
   printf 'SSH hedefini kullanıcı@sunucu veya SSH takma adı olarak girin.\n' >&2
   exit 2
 fi
-for port in "$local_port" "$remote_port"; do
-  if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
-    printf 'Geçersiz SSH port yönlendirmesi: %s\n' "$port" >&2
-    exit 2
-  fi
-done
+valid_port() {
+  [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 ))
+}
+if ! valid_port "$local_port"; then
+  printf 'Geçersiz PAPERMORNING_TUNNEL_PORT değeri.\n' >&2
+  exit 2
+fi
 
 api="http://127.0.0.1:$local_port"
 control_dir=''
@@ -44,11 +45,15 @@ api_healthy() {
     [[ "$response" =~ \"database\"[[:space:]]*:[[:space:]]*\"up\" ]]
 }
 
-if (( $# == 0 )) && [[ -z "${PAPERMORNING_SSH_TARGET:-}${PAPERMORNING_REMOTE_PORT:-}" ]] && api_healthy; then
+if [[ -z "$target$remote_port" ]] && api_healthy; then
   printf 'Mevcut PaperMorning SSH tüneli kullanılıyor (yerel port %s).\n' "$local_port"
 else
-  control_dir=$(mktemp -d /tmp/pm-geveze.XXXXXXXX)
-  printf 'Geveze SSH tüneli açılıyor (%s).\n' "$target"
+  if [[ -z "$target" ]] || ! valid_port "$remote_port"; then
+    printf 'Yeni tünel için SSH hedefini ve PAPERMORNING_REMOTE_PORT değerini belirtin.\n' >&2
+    exit 2
+  fi
+  control_dir=$(mktemp -d /tmp/pm-ssh.XXXXXXXX)
+  printf 'PaperMorning SSH tüneli açılıyor.\n'
   if ! ssh -fNT -M -S "$control_dir/ssh" -o ControlPersist=no \
     -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
     -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
@@ -57,14 +62,14 @@ else
     exit 1
   fi
   if ! api_healthy; then
-    printf 'Tünel açıldı ancak Geveze PaperMorning API sağlık kontrolü başarısız.\n' >&2
+    printf 'Tünel açıldı ancak PaperMorning API sağlık kontrolü başarısız.\n' >&2
     exit 1
   fi
 fi
 
 catalog_status=$(curl -s --max-time 4 -o /dev/null -w '%{http_code}' "$api/api/preferences/catalog" || true)
 if [[ "$catalog_status" == 404 ]]; then
-  printf 'Yeni tercihler için Geveze sürümünün güncellenmesi gerekiyor. Yayımlanmış sayılar açılabilir.\n' >&2
+  printf 'Yeni tercihler için API sürümünün güncellenmesi gerekiyor. Yayımlanmış sayılar açılabilir.\n' >&2
 fi
 
 PAPERMORNING_API="$api" "$root/apps/web/start.sh"

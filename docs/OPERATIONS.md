@@ -27,7 +27,7 @@ docker compose exec -T server node dist/bootstrap/cli.js publication:status --us
 
 `publication:status` sonraki adımı da söyler: `NONE` (READY), `PREPARE` (şimdi denenebilir), `WAIT` + `at` (geri çekilme veya başka bir worker'ın kirası), `MANUAL` (kalıcı hata ya da deneme hakkı bitti). Geri çekilme süresi `PUBLICATION_RETRY_BACKOFF_MINUTES × 2^(deneme−1)`; deneme hakkı `PUBLICATION_MAX_ATTEMPTS`.
 
-## 2. Güncelleme (Geveze)
+## 2. Sunucu güncellemesi
 
 Önce yayımlanmış sayıların durumunu kaydedin (salt okunur sorgu; eski sürümde `publication:status` henüz yoktur):
 
@@ -102,7 +102,7 @@ docker compose exec -T server node dist/bootstrap/cli.js issue:preview --issue "
 # JSON özet stderr'de: preview.sha256, published.verifiedUnchanged=true, claudeCalls=0
 ```
 
-- `--out -` PDF'i stdout'a yazar (konteynerin kök dosya sistemi salt okunurdur). Dizüstüne almak için: `scp geveze:~/preview-2026-11-26.pdf .`
+- `--out -` PDF'i stdout'a yazar (konteynerin kök dosya sistemi salt okunurdur). Dizüstüne almak için kendi SSH hedefinizi ve dosya yolunuzu kullanın. Örnek `scp paper-host.example:~/preview.pdf .`.
 - `--out` hiçbir zaman `DATA_DIR` içine veya var olan bir dosyanın üzerine yazmaz.
 - Önizleme yalnızca yerleşim içindir: metin, sayının yayımlandığı andaki metindir (article-v1). Yeni editoryal kurallar yalnızca yeni sayılarda görünür.
 - Veritabanı olmadan, dışa aktarılmış bir anlık görüntü dosyasını dizmek için: `pdf:smoke --snapshot <issue.json> --out -` (örn. `docker compose run --rm --no-deps -T -v "$PWD/qa":/qa:ro server node dist/bootstrap/cli.js pdf:smoke --snapshot /qa/issue.json --out - > qa.pdf`).
@@ -147,7 +147,7 @@ Gerçek okurun teslim kaydını kirletmemek için **ayrı bir test okuru** kulla
    ```
 
    `NODE_ENV=development` yalnızca bu tek seferlik süreç içindir: düz metin SMTP (Mailpit) üretim modunda bilerek reddedilir.
-4. Doğrulama: `ssh -L 8025:127.0.0.1:8025 geveze` ile http://127.0.0.1:8025 adresini açın. Tek mesaj, alıcı yalnızca test okuru, ek `PaperMorning-<tarih>.pdf`. Ekin SHA-256'sı `publication:status --user pm_mailtest` çıktısındaki `issue.pdf.sha256` ile aynı olmalı:
+4. Doğrulama: `ssh -L 8025:127.0.0.1:8025 paper-host.example` komutunda kendi SSH hedefinizi kullanıp http://127.0.0.1:8025 adresini açın. Tek mesaj, alıcı yalnızca test okuru, ek `PaperMorning-<tarih>.pdf`. Ekin SHA-256'sı `publication:status --user pm_mailtest` çıktısındaki `issue.pdf.sha256` ile aynı olmalı:
 
    ```bash
    ID=$(curl -s 'http://127.0.0.1:8025/api/v1/search?query=to:"mailtest@example.org"' | jq -r '.messages[0].ID')
@@ -258,7 +258,7 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 diff issues-before.txt issues-after.txt && echo "published issues unchanged"
 ```
 
-Beklenen: `scheduler.enabledInServer: false`, `mail.enabled: false`, `dailyBudgetUsd: 2`, `pdf:smoke` `OK` ve `issue-print-v3`, `diff` çıktısız. 2026-11-26 ve 2026-11-28 sayıları (`5dcbd2e7-b334-4152-80e2-2413c9596285`) aynen kalır.
+Beklenen: `scheduler.enabledInServer: false`, `mail.enabled: false`, `dailyBudgetUsd: 2`, `pdf:smoke` `OK` ve `issue-print-v3`, `diff` çıktısız. 2026-11-26 ve 2026-11-28 sayıları aynen kalır.
 
 ## 12. Günlük durum: `ops:status`
 
@@ -469,17 +469,19 @@ PDF'i §5'teki gibi indirin. Kontrol listesi: kapakta haftanın genel görünüm
 
 Geri alma: §17 (kod geri dönüşü; şema değişmedi, v3 sayıları eski kodla da okunur — eski kod yeni alanları yok sayar).
 
-## 20. Geveze yayın adayı kurulumu
+## 20. Yayın adayı kurulumu
 
-Yalnızca entegrasyon PR'ı onaylanıp main'e alındıktan sonra çalıştırın. Aşağıdaki akış Geveze'deki mevcut kurulum ve yerel Compose override dosyasını kullanır. Şema migration'ı yoktur. Yayımlanmış sayı ve PDF'ler kaynak veritabanında ve özel depoda kalır. Komutlar zamanlayıcı veya e-postayı açmaz ve üretim çağrısı yapmaz.
+Yalnızca entegrasyon PR'ı onaylanıp main'e alındıktan sonra çalıştırın. Aşağıdaki akış mevcut sunucu kurulumunu ve yerel Compose override dosyasını kullanır. Şema migration'ı yoktur. Yayımlanmış sayı ve PDF'ler kaynak veritabanında ve özel depoda kalır. Komutlar zamanlayıcı veya e-postayı açmaz ve üretim çağrısı yapmaz.
 
 ```bash
-ssh deploy@geveze
-cd /home/deploy/dev-asd/papermorning
+ssh operator@paper-host.example
+cd /path/to/papermorning
 bash
 set -euo pipefail
 umask 077
-DC=(docker compose -p papermorning -f docker-compose.yml -f docker-compose.geveze.yml)
+read -r -p 'Kuruluma ait Compose override dosyası: ' COMPOSE_OVERRIDE
+[[ -f "$COMPOSE_OVERRIDE" ]]
+DC=(docker compose -p papermorning -f docker-compose.yml -f "$COMPOSE_OVERRIDE")
 PREVIOUS_SHA=$(git rev-parse HEAD)
 git diff --quiet
 git diff --cached --quiet
@@ -491,7 +493,7 @@ git fetch origin main
 git merge-base --is-ancestor "$RELEASE_SHA" origin/main
 git switch --detach "$RELEASE_SHA"
 
-# Geveze bu kabul akışında hazırlık ve teslimat kapalı kalır. Çıktı sır içerdiği için basılmaz.
+# Bu kabul akışında hazırlık ve teslimat kapalı kalır. Çıktı sır içerdiği için basılmaz.
 "${DC[@]}" config --format json | jq -e '
   .services.server.environment |
   .SCHEDULER_ENABLED == "false" and .MAIL_ENABLED == "false"
@@ -500,7 +502,7 @@ git switch --detach "$RELEASE_SHA"
 "${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js pdf:smoke |
   jq -e '.outcome == "OK" and .template == "issue-print-v6"'
 
-BACKUP=$(mktemp -d /home/deploy/papermorning-rc.XXXXXX)
+BACKUP=$(mktemp -d "$HOME/papermorning-rc.XXXXXX")
 printf '%s\n' "$PREVIOUS_SHA" > "$BACKUP/previous-sha"
 "${DC[@]}" stop server
 "${DC[@]}" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP/database.dump"
@@ -509,7 +511,8 @@ READY_SQL="SELECT id, issue_date, content_hash, pdf_storage_key, pdf_sha256, pdf
 "${DC[@]}" exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' _ "$READY_SQL" > "$BACKUP/ready-before.txt"
 
 "${DC[@]}" up -d --no-deps server
-curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:3187/api/health
+API_ENDPOINT=$("${DC[@]}" port server 3000)
+curl --retry 20 --retry-connrefused --retry-delay 2 -fsS "http://$API_ENDPOINT/api/health"
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js system:check | jq '{scheduler, mail, pdf}'
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js ops:status | jq '{scheduler, mail}'
 "${DC[@]}" exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' _ "$READY_SQL" > "$BACKUP/ready-after.txt"
@@ -593,11 +596,13 @@ Geri alma: önceki SHA'ya dönmek yeterlidir (§20). Yeni tablolar eski kodla ok
 2026-11-29 sayısının devamı (onay ve deploy sonrası, veritabanı müdahalesi yok):
 
 ```bash
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user <okur> --date 2026-11-29 | jq '{state, next}'
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:check --analysis 0c2379ad-ec32-4337-a812-246b9ab9d31e \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user "$READER_USERNAME" --date 2026-11-29 | jq '{state, next}'
+read -r -p 'Analiz kimliği: ' ANALYSIS_ID
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:check --analysis "$ANALYSIS_ID" \
   --text "Özet ampirik bulgu bildirmiyor; yazarlar çalışma sürümünü deneysel değil, ileriye dönük olarak niteliyor." | jq '{accepted, problems}'
 # Ücretli (yalnızca eksik yazılar ve Ufuk Raporu); --force yalnızca bekleme süresini atlar:
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user <okur> --date 2026-11-29 --force | jq '{outcome, reason, omitted, attempts}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user "$READER_USERNAME" --date 2026-11-29 --force | jq '{outcome, reason, omitted, attempts}'
 ```
 
 Seçim checkpoint'te korunur: 2026-11-29 sayısının seçimi değişmez. Editoryal puanlamadaki değişiklik (kanıtlanmış bulgusu olmayan öneriler ve bozuk üst veri daha düşük sıralanır) yalnızca yeni seçimleri etkiler.
@@ -612,19 +617,20 @@ Bir yazı kendi sınırlı deneme hakkını (3) **yazıya özgü** bir hatayla b
 - **`--execute`:** yalnızca `FAILED`, yeniden denenebilir, güncel yazı sürümünde hakkı bitmiş, daha önce kurtarılmamış ve kurtarılabilir (hakkı biten yazıya özgü bir yazı + kurallara uyan kalan sayı + yeterli bütçe) bir çalıştırmada. Kilitli tek bir talep (fencing) deneme sayacını **bir artırır** (ör. 6/5; sıfırlamaz) ve denetim kaydını `checkpoint.recovery` içine yazar. Ardından normal hazırlık çalışır: biten yazılar çıkarılır, tamamlanmış yazılar kullanılır, Ufuk Raporu ve düzen kalan makalelerden kurulur. Bütçe, doğrulama ve `READY` değişmezliği aynen geçerlidir. İkinci bir kurtarma reddedilir.
 - Çıkış kodları: `READY` 0; `NOT_RECOVERABLE` 3 (bir şey yapılmadı; `refusals` nedenleri); `FAILED` 1.
 
-2026-11-29 sayısı (okur `adenizli`; deneme hakkı biten analiz `0c2379ad-ec32-4337-a812-246b9ab9d31e`, varyant `82711cb5f57e…`), onay ve deploy sonrası:
+2026-11-29 sayısının onay ve kurulum sonrası kurtarma örneği:
 
 ```bash
 # 1. Salt okunur durum ve plan (yazma yok, Claude yok)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user adenizli --date 2026-11-29 | jq '{state, next, run}'
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:recover --user adenizli --date 2026-11-29 \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user "$READER_USERNAME" --date 2026-11-29 | jq '{state, next, run}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:recover --user "$READER_USERNAME" --date 2026-11-29 \
   > recover-plan-2026-11-29.json; echo "exit=$?"
 jq '{outcome, recoverable, refusals, run, exhausted: [.exhausted[] | {analysisId, errorKind, attempts, fingerprint: .fingerprint[0:12]}], kept, llmCallsIfExecuted, budget}' recover-plan-2026-11-29.json
-# Beklenen: recoverable=true; exhausted[0].analysisId=0c2379ad-…, errorKind=TRUNCATED, attempts=3, fingerprint=82711cb5f57e;
+# Beklenen: recoverable=true; exhausted[0].errorKind=TRUNCATED ve attempts=3;
 # kept: kalan makaleler (ilki COVER/FULL_PAGE, tamamlanmışlar FINISHED); llmCallsIfExecuted: yazılacaklar + Ufuk Raporu.
 
 # 2. Tek seferlik, ücretli kurtarma (yalnızca plan doğrulandıktan ve onaydan sonra)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:recover --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:recover --user "$READER_USERNAME" --date 2026-11-29 \
   --execute --reason "2026-11-29: TRUNCATED article exhausted; operator recovery" > recover-2026-11-29.json; echo "exit=$?"
 jq '{outcome, reason, issueId, attempts, omitted, recovery, edition}' recover-2026-11-29.json
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
@@ -647,19 +653,20 @@ Tek makale denemesi (`article:trial`): sayının checkpoint'teki seçiminden bir
 
 ```bash
 # 1. Kuru çalıştırma: istek ayarı ve rezervasyon (yazma yok, Claude yok)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:trial --user adenizli --date 2026-11-29 --match FineDex \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:trial --user "$READER_USERNAME" --date 2026-11-29 --match FineDex \
   | jq '{outcome, analysisId, title, writerVersion, model, format, effort, maxTokens, bytes, feedbackIncluded, worstCaseUsd}'
 # Beklenen: format=HALF_PAGE, effort=low, maxTokens=3500. Birden çok eşleşme olursa --analysis <id>.
 
 # 2. Tek ücretli çağrı (onaydan sonra): durum yazmaz
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:trial --user adenizli --date 2026-11-29 --match FineDex --execute \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js article:trial --user "$READER_USERNAME" --date 2026-11-29 --match FineDex --execute \
   > finedex-trial.json; echo "exit=$?"
 jq '{outcome, result}' finedex-trial.json
 "${DC[@]}" logs --since 10m server 2>/dev/null | grep 'ARTICLE_WRITING' || true   # CLI logları stderr'de
 
 # 3. Sayının devamı (ücretli, onaydan sonra): mevcut sürüm farkındalıklı yeniden silahlandırma
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user adenizli --date 2026-11-29 | jq '{state, next}'
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user adenizli --date 2026-11-29 | jq '{outcome, reason, omitted, attempts, edition}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user "$READER_USERNAME" --date 2026-11-29 | jq '{state, next}'
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:prepare --user "$READER_USERNAME" --date 2026-11-29 | jq '{outcome, reason, omitted, attempts, edition}'
 ```
 
 Adım 1'de `outcome` `OK` değilse durun. Adım 2'de `result.outcome` `VALID` olmalı; `stopReason` `end_turn`, `outputTokens` 3500'ün belirgin altında olmalı.
@@ -684,25 +691,26 @@ Sağlayıcı, outlook-v4 / şema 3 yanıt biçimini reddetti (HTTP 400 `invalid_
 
 Kuru çalıştırma varsayılandır: yazma ve Claude çağrısı yoktur. `--execute` kilitli tek bir talep yapar: deneme sayacını bir artırır (sıfırlamaz), denetimi `checkpoint.outlookResume` içine yazar ve normal hazırlığı çalıştırır. Bu hazırlık yazıları yeniden kullanır, yalnızca raporu yazar ya da önbellekten alır. Bütçe, doğrulama, kilit ve READY değişmezliği aynen geçerlidir.
 
-2026-11-29 (okur `adenizli`), onay ve deploy sonrası:
+2026-11-29, onay ve deploy sonrası:
 
 ```bash
 # 1. Salt okunur plan (yazma yok, Claude yok)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{outcome, resumable, refusals, run, papers, rejected: (.rejected | {promptVersion, fingerprint: .fingerprint[0:12]}), current, articleCallsIfExecuted, outlookCallsIfExecuted, budget}'
 # Beklenen: resumable=true, articleCallsIfExecuted=0, papers=P1..P4, rejected.promptVersion=outlook-v4
 
 # 2. Gerçek sağlayıcı doğrulaması: 4 makale için TEK Ufuk Raporu çağrısı (ücretli, onaydan sonra).
 #    Önce kuru çalıştırma; ardından --execute. Geçerli rapor paylaşılan önbelleğe yazılır ve 3. adım onu yeniden kullanır.
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{outcome, contract, papers, model, effort, maxTokens, schema, worstCaseUsd, current}'
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 --execute \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user "$READER_USERNAME" --date 2026-11-29 --execute \
   > outlook-trial-2026-11-29.json; echo "exit=$?"
 jq '{outcome, result}' outlook-trial-2026-11-29.json
 # Kabul: result.outcome=VALID, storedForReuse=true. Hata olursa result.outcome/error sağlayıcının yanıtıdır; 3. adıma geçmeyin.
 
 # 3. Denetimli devam (yalnızca 2. adım VALID ise; Claude çağrısı yok, rapor önbellekten)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   --execute --reason "2026-11-29: outlook-v4 schema rejected by provider (grammar too large)" > resume-outlook-2026-11-29.json; echo "exit=$?"
 jq '{outcome, reason, issueId, attempts, outlookResume, omitted, edition}' resume-outlook-2026-11-29.json
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
@@ -723,27 +731,28 @@ citation-1 ile:
 - **Yeniden deneme geri bildirimi:** rapor, yazılardaki sınırlı ve temizlenmiş geri bildirimi kullanır. Önceki doğrulama reddi (bu parmak izinin ya da aynı makaleler için havuz doğrulamalı outlook-v5'in reddi) bir sonraki denemeye düzeltme rehberi olarak eklenir. Zorunlu ek çağrı yoktur; bütçe rezervasyonu en büyük geri bildirimi içerir.
 - **Sürüm:** doğrulama sözleşmesi `citation-1` güncel Ufuk Raporu parmak izine girer. İstem (`outlook-v5`), sağlayıcı şeması (4) ve `medium` çaba değişmedi. Önceki sözleşmelerin parmak izleri aynen kalır: eski outlook-v4 reddinin aranması çalışır, başarısız denemelerin kayıtları korunur.
 
-Onay ve deploy sonrası (2026-11-29, okur `adenizli`):
+Onay ve deploy sonrası (2026-11-29):
 
 ```bash
 # 1. Salt okunur: plan hâlâ devam edilebilir mi? (yazma yok, Claude yok)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{outcome, resumable, refusals, papers, rejected: .rejected.promptVersion, current, articleCallsIfExecuted, outlookCallsIfExecuted, budget}'
 # Beklenen: resumable=true, articleCallsIfExecuted=0, rejected=outlook-v4, current.status=null (citation-1 için kayıt yok)
 
 # 2. Kuru deneme: sözleşme ve geri bildirim (Claude yok)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{outcome, contract, feedbackIncluded, papers, effort, maxTokens, schema, worstCaseUsd, current}'
 # Beklenen: contract.validationVersion=citation-1, feedbackIncluded=true (outlook-v5 doğrulama reddinden), schema.enums=0
 
 # 3. TEK ücretli Ufuk Raporu çağrısı (onaydan sonra); geçerli rapor önbelleğe yazılır
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 --execute \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user "$READER_USERNAME" --date 2026-11-29 --execute \
   > outlook-trial-citation-2026-11-29.json; echo "exit=$?"
 jq '{outcome, result}' outlook-trial-citation-2026-11-29.json
 # Yalnızca result.outcome=VALID ise devam edin. Aksi halde result.error yerel doğrulamanın veya sağlayıcının yanıtıdır.
 
 # 4. Denetimli devam (Claude çağrısı yok: rapor önbellekten, yazılar yeniden kullanılır)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   --execute --reason "2026-11-29: citation-aware outlook validation (citation-1)" > resume-outlook-citation-2026-11-29.json; echo "exit=$?"
 jq '{outcome, reason, issueId, attempts, outlookResume, omitted, edition}' resume-outlook-citation-2026-11-29.json
 
@@ -785,41 +794,42 @@ Yeni komutlar:
 
 **Geri kazanım:** üretimdeki reddedilmiş çıktılar saklanmamıştı ve geri kazanılamaz. citation-1 üretiminde 2/3 deneme kullanıldı. Kalan tek deneme: **bir yeni üretim + en fazla bir hedefli onarım**.
 
-Onay, deploy ve migration sonrası (2026-11-29, okur `adenizli`):
+Onay, deploy ve migration sonrası (2026-11-29):
 
 ```bash
 # 0. Migration: OutlookDrafts "[X]" olmalı
 "${DC[@]}" exec -T server node node_modules/typeorm/cli.js migration:show -d dist/service/persistence/data-source.js | tail -n 3
 
 # 1. Salt okunur: deneme sayısı ve plan (Claude yok, yazma yok)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:drafts --user adenizli --date 2026-11-29 \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:drafts --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{outcome, fingerprint, generation, plannedAction, plannedReason, callsIfExecuted, plannedWorstCaseUsd, inputBytes, drafts}'
 # Beklenen: generation.status=FAILED, attempts=2, maxAttempts=3, drafts=[], plannedAction=GENERATE, callsIfExecuted={min:1,max:2}
 # attempts=3 veya plannedAction=EXHAUSTED ise DURUN ve bildirin (ek deneme yok).
 
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{outcome, resumable, refusals, current, articleCallsIfExecuted, outlookCallsIfExecuted, budget}'
 # Beklenen: resumable=true, articleCallsIfExecuted=0, outlookCallsIfExecuted=2, current.plannedAction=GENERATE
 
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{contract, feedbackIncluded, plannedAction, callsIfExecuted, plannedWorstCaseUsd, current}'
 # Beklenen: contract.validatorRevision=citation-1.r2, feedbackIncluded=true
 
 # 2. TEK ücretli deneme (onaydan sonra): üretim + gerekirse tek onarım; geçerli rapor önbelleğe yazılır
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user adenizli --date 2026-11-29 --execute \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:trial --user "$READER_USERNAME" --date 2026-11-29 --execute \
   > outlook-trial-drafts-2026-11-29.json; echo "exit=$?"
 jq '{outcome, result: (.result | {outcome, action, draftRevision, calls, repair, error})}' outlook-trial-drafts-2026-11-29.json
 # Yalnızca result.outcome=VALID ise devam edin. Değilse DURUN: teşhis için 3. adım, resume YOK.
 
 # 3. Taslakları inceleyin (salt okunur; tam taslak metni basılmaz)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:drafts --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js outlook:drafts --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{plannedAction, generation, drafts: [.drafts[] | {revision, parentRevision, kind, attempt, status, validatorRevision, usage, patchedPaths, violations: [.diagnostics.violations[]? | {rule, field, path, sentence, evidence}]}]}'
 # Beklenen (VALID ise): plannedAction=REUSE, generation.status=COMPLETED
 
 # 4. Denetimli devam: Claude çağrısı yok (rapor önbellekten, yazılar yeniden kullanılır)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   | jq '{resumable, outlookCallsIfExecuted, articleCallsIfExecuted}'    # beklenen: true, 0, 0
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-outlook --user "$READER_USERNAME" --date 2026-11-29 \
   --execute --reason "2026-11-29: persistent drafts and targeted repair (citation-1.r2)" \
   > resume-outlook-drafts-2026-11-29.json; echo "exit=$?"
 jq '{outcome, reason, issueId, attempts, outlookResume, omitted}' resume-outlook-drafts-2026-11-29.json
@@ -835,7 +845,7 @@ Not: Bir taslak onarılabilir durumdaysa ve deneme hakkı kalmışsa, `outlook:r
 
 ## 28. PDF dizgisi issue-print-v6 ve yalnızca dizgi kurtarma (`publication:resume-render`)
 
-2026-11-29 sayısı (sayı 3, issue `cb672965-636e-42b8-8aba-0ec01ccf3a9c`) FROZEN durumda kaldı. Çalıştırma RENDERING aşamasında `PDF_RENDER_FAILED` ile durdu: "Content cannot fit its print slot: a2" (kalıcı, 2/5 deneme).
+2026-11-29 sayısı (sayı 3) FROZEN durumda kaldı. Çalıştırma RENDERING aşamasında `PDF_RENDER_FAILED` ile durdu: "Content cannot fit its print slot: a2" (kalıcı, 2/5 deneme).
 
 **Kök neden** (gerçek Chromium, üretim anlık görüntüsü; v5 dilimleri %76'ya kadar küçültülür):
 
@@ -867,15 +877,17 @@ Not: Bir taslak onarılabilir durumdaysa ve deneme hakkı kalmışsa, `outlook:r
 - **Değişmeyenler:** sayı kimliği, içerik hash'i, sayı numarası, varyantlar, çıkarılan makale kaydı ve Ufuk Raporu.
 - **Hazır sayı:** READY sayıda sonuç idempotenttir ve hiçbir şey değişmez.
 
-Onay ve birleştirme sonrası Geveze (bu sürümde şema migration'ı yok; zamanlayıcı ve SMTP kapalı kalır):
+Onay ve birleştirme sonrası sunucuda (bu sürümde şema migration'ı yok; zamanlayıcı ve SMTP kapalı kalır):
 
 ```bash
-ssh deploy@geveze
-cd /home/deploy/dev-asd/papermorning
+ssh operator@paper-host.example
+cd /path/to/papermorning
 bash
 set -euo pipefail
 umask 077
-DC=(docker compose -p papermorning -f docker-compose.yml -f docker-compose.geveze.yml)
+read -r -p 'Kuruluma ait Compose override dosyası: ' COMPOSE_OVERRIDE
+[[ -f "$COMPOSE_OVERRIDE" ]]
+DC=(docker compose -p papermorning -f docker-compose.yml -f "$COMPOSE_OVERRIDE")
 PREVIOUS_SHA=$(git rev-parse HEAD)
 git diff --quiet && git diff --cached --quiet
 read -r -p 'Onaylı main SHA: ' RELEASE_SHA
@@ -889,37 +901,40 @@ git switch --detach "$RELEASE_SHA"
 "${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js pdf:smoke |
   jq -e '.outcome == "OK" and .template == "issue-print-v6"'
 
-BACKUP=$(mktemp -d /home/deploy/papermorning-render.XXXXXX)
+BACKUP=$(mktemp -d "$HOME/papermorning-render.XXXXXX")
 printf '%s\n' "$PREVIOUS_SHA" > "$BACKUP/previous-sha"
 READY_SQL="SELECT id, issue_date, content_hash, pdf_storage_key, pdf_sha256, pdf_size_bytes, published_at FROM issue WHERE status = 'READY' ORDER BY id"
 "${DC[@]}" exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' _ "$READY_SQL" > "$BACKUP/ready-before.txt"
 "${DC[@]}" stop server
 "${DC[@]}" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP/database.dump"
 "${DC[@]}" up -d --no-deps server
-curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:3187/api/health
+API_ENDPOINT=$("${DC[@]}" port server 3000)
+curl --retry 20 --retry-connrefused --retry-delay 2 -fsS "http://$API_ENDPOINT/api/health"
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js system:check | jq '{scheduler, mail, pdf}'
 
 # 1. Görsel QA (salt okunur): dondurulmuş sayının v6 önizlemesi; hiçbir şey yazılmaz
+read -r -p 'Sayı kimliği: ' ISSUE_ID
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js issue:preview \
-  --issue cb672965-636e-42b8-8aba-0ec01ccf3a9c --out - > "$BACKUP/issue-3-preview-v6.pdf"
+  --issue "$ISSUE_ID" --out - > "$BACKUP/issue-3-preview-v6.pdf"
 
 # 2. Kuru çalıştırma: ön dizgi, uygunluk, 0 çağrı
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-render --user adenizli --date 2026-11-29 \
+read -r -p 'Okur kullanıcı adı: ' READER_USERNAME
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-render --user "$READER_USERNAME" --date 2026-11-29 \
   | tee "$BACKUP/resume-render-plan.json" \
   | jq '{outcome, recoverable, refusals, issue, templateVersion, run, preflight: (.preflight | {outcome, pages, promoted, flowing, error}), articleCalls, outlookCalls, llmCalls}'
 # Beklenen: outcome=OK, recoverable=true, issue.status=FROZEN, issue.issueNumber=3,
 # templateVersion=issue-print-v6, preflight.outcome=OK (pages=7), articleCalls=outlookCalls=llmCalls=0
 
 # 3. Tek denetimli yürütme (onaydan sonra)
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-render --user adenizli --date 2026-11-29 \
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-render --user "$READER_USERNAME" --date 2026-11-29 \
   --execute --reason "2026-11-29: issue-print-v6 render-only recovery" > "$BACKUP/resume-render.json"; echo "exit=$?"
 jq '{outcome, reason, issueId, issueStatus, contentHash, pdfSha256, attempts, renderRecoveries, llmCalls}' "$BACKUP/resume-render.json"
-# Beklenen: outcome=READY, issueId=cb672965-…, contentHash = 2. adımdaki issue.contentHash, attempts=3
+# Beklenen: outcome=READY, issueId seçilen sayı kimliği, contentHash = 2. adımdaki issue.contentHash, attempts=3
 
 # Doğrulama (salt okunur): eski READY sayılar değişmedi; yeni sayının PDF'i doğrulanmış
 "${DC[@]}" exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' _ "$READY_SQL" > "$BACKUP/ready-after.txt"
-diff <(grep -v cb672965-636e-42b8-8aba-0ec01ccf3a9c "$BACKUP/ready-after.txt") "$BACKUP/ready-before.txt"
-"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user adenizli --date 2026-11-29 | jq
+diff <(grep -Fv -- "$ISSUE_ID" "$BACKUP/ready-after.txt") "$BACKUP/ready-before.txt"
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user "$READER_USERNAME" --date 2026-11-29 | jq
 "${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
 ```
 
@@ -937,7 +952,7 @@ Depo tek monorepo oldu: sunucu `apps/server` altına taşındı (`@papermorning/
 
 **Değişenler:**
 - `docker-compose.yml`, imajı depo kökü bağlamıyla `apps/server/Dockerfile` üzerinden kurar.
-- Geveze'deki yerel `docker-compose.geveze.yml` bir `build:` anahtarı tanımlıyorsa kaldırılmalı ya da aynı bağlam ve Dockerfile'a çevrilmelidir. Aşağıdaki kontrol bunu doğrular.
+- Kurulumun yerel Compose override dosyası bir `build:` anahtarı tanımlıyorsa kaldırılmalı ya da aynı bağlam ve Dockerfile'a çevrilmelidir. Aşağıdaki kontrol bunu doğrular.
 - İlk kurulum tüm katmanları yeniden oluşturur.
 
 ```bash

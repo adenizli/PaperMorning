@@ -4,13 +4,16 @@
 `contracts/openapi.json` dosyasından üretilen `@papermorning/api-client` üzerinden ulaşır.
 Yayımlanmış web sayısı ve indirilen PDF aynı dondurulmuş içeriği kullanır.
 
-## Mac’te Geveze ile önizleme
+## Mac’te SSH tüneliyle önizleme
 
-Depo kökünde `./start.sh` çalıştırın ve `http://localhost:4179` adresini açın.
-Varsayılan SSH hedefi `deploy@geveze` takma adıdır. Başka bir SSH hedefi için
-`./start.sh kullanıcı@sunucu` kullanın. Betik, Geveze’deki 3187 numaralı
-PaperMorning API portunu Mac’te yalnızca loopback üzerindeki 43187 portuna
-yönlendirir. Varsayılan hedefle uygun bir tünel zaten açıksa onu kullanır.
+PaperMorning API’nize yönlendiren yerel SSH tüneli 43187 portunda açıksa depo
+kökünde `./start.sh` çalıştırın ve `http://localhost:4179` adresini açın.
+Yeni tünel açmak için uzaktaki API portunu ve SSH hedefini belirtin. Örnekte
+SSH hedefini ve portu kendi kurulumunuza göre değiştirin.
+
+```sh
+PAPERMORNING_REMOTE_PORT=3000 ./start.sh paper-host.example
+```
 
 Başka terminalde açık bir tünelle yalnız web arayüzünü başlatmak için
 `./apps/web/start.sh` kullanın. Web portu doluysa
@@ -40,7 +43,7 @@ npm run web:dev -- --host localhost
 ```
 
 Vite, `/api` isteklerini varsayılan olarak `http://127.0.0.1:3000` adresine iletir.
-Sunucu başka bir yerel porttaysa `PAPERMORNING_API=http://127.0.0.1:3187 npm run web:dev`
+Sunucu başka bir yerel porttaysa `PAPERMORNING_API=http://127.0.0.1:3001 npm run web:dev`
 komutunu kullanın. Bu değer tarayıcı paketine girmez. `npm run web:build`,
 `apps/web/dist` dizinine yazar.
 
@@ -99,35 +102,37 @@ kurulumunu kullanın. Tarayıcı senaryoları test ağına izole edilmiş API ya
 çalışır. Tam sayfa masaüstü ve mobil görsellerini almak için `PM_SCREENSHOT_DIR`
 değerini mutlak bir dizine ayarlayıp `npm run web:test:browser` çalıştırın.
 
-## Geveze kurulumu
+## Kendi sunucunuza kurulum
 
-Bu komutlar onaylı sürüm ana dala alındıktan sonra Geveze'de çalıştırılır. İlk
+Bu komutları onaylı sürüm ana dala alındıktan sonra sunucuda çalıştırın. İlk
 kurulumda mevcut HTTPS sonlandırıcısında PaperMorning için bir alan adı ve
 sertifika hazır olmalıdır. Aşağıdaki nginx `location` bloğunu mevcut HTTPS
 sanal sunucusuna ekleyin.
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:3188;
+    proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Real-IP $remote_addr;
 }
 ```
 
-Mevcut `.env` dosyasında `WEB_PORT=3188`, `AUTH_COOKIE_SECURE=true`,
+Mevcut `.env` dosyasında `WEB_PORT=8080`, `AUTH_COOKIE_SECURE=true`,
 `TRUST_PROXY=true`, `SCHEDULER_ENABLED=false` ve `MAIL_ENABLED=false`
 olduğunu doğrulayın. HTTPS ana makine adını `PUBLIC_BASE_URL` değerine yazın.
-Gerekirse [Geveze yedekleme işlemi](../../docs/OPERATIONS.md#20-geveze-yayın-adayı-kurulumu)
+Gerekirse [yedekleme işlemi](../../docs/OPERATIONS.md#20-yayın-adayı-kurulumu)
 ile veritabanını ve özel PDF arşivini birlikte yedekleyin.
 
 ```bash
-ssh deploy@geveze
-cd /home/deploy/dev-asd/papermorning
+ssh operator@paper-host.example
+cd /path/to/papermorning
 bash
 set -euo pipefail
 umask 077
-DC=(docker compose -p papermorning -f docker-compose.yml -f docker-compose.geveze.yml)
+read -r -p 'Kuruluma ait Compose override dosyası: ' COMPOSE_OVERRIDE
+[[ -f "$COMPOSE_OVERRIDE" ]]
+DC=(docker compose -p papermorning -f docker-compose.yml -f "$COMPOSE_OVERRIDE")
 git diff --quiet
 git diff --cached --quiet
 git rev-parse HEAD
@@ -139,14 +144,14 @@ git switch --detach "$RELEASE_SHA"
 "${DC[@]}" config --format json | jq -e '
   (.services.server.build.dockerfile == "apps/server/Dockerfile") and
   (.services.web.build.dockerfile == "apps/web/Dockerfile") and
-  (.services.web.ports | any(.host_ip == "127.0.0.1" and (.published | tostring) == "3188")) and
+  (.services.web.ports | any(.host_ip == "127.0.0.1" and (.published | tostring) == "8080")) and
   (.services.server.environment |
     .AUTH_COOKIE_SECURE == "true" and .TRUST_PROXY == "true" and
     .SCHEDULER_ENABLED == "false" and .MAIL_ENABLED == "false")
 ' >/dev/null
 "${DC[@]}" build server web
 "${DC[@]}" up -d --no-deps server web
-curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://localhost:3188/api/health
+curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://localhost:8080/api/health
 sudo nginx -t
 sudo systemctl reload nginx
 read -r -p 'PaperMorning HTTPS adresi: ' PAPER_URL
@@ -155,7 +160,7 @@ curl -fsS "${PAPER_URL%/}/api/health"
 curl -fsS "${PAPER_URL%/}/archive" >/dev/null
 ```
 
-Tarayıcıda mevcut okur hesabıyla giriş yapın. Arşivden 29 Kasım 2026 sayısını
+Tarayıcıda mevcut okur hesabıyla giriş yapın. Arşivden yayımlanmış bir sayıyı
 açıp yazıları, Ufuk Raporu atıflarını ve saklanmış baskı PDF'ini kontrol edin.
 Container işlemleri mevcut Compose proje adıyla çalışır. PostgreSQL ve PDF
 birimleri yerinde kalır.
