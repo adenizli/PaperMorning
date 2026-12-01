@@ -108,6 +108,13 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
       await http().get('/api/preferences').set('Cookie', cookie),
       200,
     );
+    conforms('GET', '/api/preferences/catalog', await http().get('/api/preferences/catalog'), 401);
+    conforms(
+      'GET',
+      '/api/preferences/catalog',
+      await http().get('/api/preferences/catalog').set('Cookie', cookie),
+      200,
+    );
     const preferences = {
       language: 'tr',
       timezone: 'Europe/Istanbul',
@@ -122,6 +129,12 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     };
     const put = () => http().put('/api/preferences').set('Cookie', cookie);
     conforms('PUT', '/api/preferences', await put().send(preferences), 200);
+    conforms(
+      'PUT',
+      '/api/preferences',
+      await put().query({ preserveEmail: true }).send(preferences),
+      200,
+    );
     conforms(
       'PUT',
       '/api/preferences',
@@ -222,6 +235,10 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     expect(voted.body.feedback).toEqual({ a1: 1, outlook: -1 });
 
     conforms('POST', '/api/auth/logout', await http().post('/api/auth/logout'), 204);
+    for (const action of ['login', 'logout']) {
+      const path = `/api/auth/${action}`;
+      conforms('POST', path, await http().post(path).set('Origin', 'https://evil.example'), 403);
+    }
 
     // Every documented operation was exercised with its success status.
     const documented = Object.entries(contract.paths).flatMap(([path, item]) =>

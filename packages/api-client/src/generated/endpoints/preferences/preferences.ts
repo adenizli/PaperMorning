@@ -27,6 +27,8 @@ import type {
 import type {
   ErrorResponse,
   Preferences,
+  ReplacePreferencesParams,
+  TopicCatalog,
   UpdatePreferencesRequest
 } from '../../model';
 
@@ -153,18 +155,26 @@ export function useGetPreferences<TData = Awaited<ReturnType<typeof getPreferenc
 
 
 
-export const getReplacePreferencesUrl = () => {
+export const getReplacePreferencesUrl = (params?: ReplacePreferencesParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/preferences`
+  return stringifiedParams.length > 0 ? `/api/preferences?${stringifiedParams}` : `/api/preferences`
 }
 
 /**
  * @summary Replace the reader's settings and topics (full replacement)
  */
-export const replacePreferences = async (updatePreferencesRequest: UpdatePreferencesRequest, options?: Parameters<typeof apiFetch>[1]): Promise<Preferences> => {
+export const replacePreferences = async (updatePreferencesRequest: UpdatePreferencesRequest,
+    params?: ReplacePreferencesParams, options?: Parameters<typeof apiFetch>[1]): Promise<Preferences> => {
 
     const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
     if (!h) return {};
@@ -180,7 +190,7 @@ export const replacePreferences = async (updatePreferencesRequest: UpdatePrefere
     }
     return headers;
   };
-return apiFetch<Preferences>(getReplacePreferencesUrl(),
+return apiFetch<Preferences>(getReplacePreferencesUrl(params),
   {
     ...options,
     method: 'PUT',
@@ -210,9 +220,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof replacePreferences>>, ReplacePreferencesMutationVariables> = (props) => {
-          const {data} = props ?? {};
+          const {data,params} = props ?? {};
 
-          return  replacePreferences(data,requestOptions)
+          return  replacePreferences(data,params,requestOptions)
         }
 
 
@@ -225,7 +235,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ReplacePreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof replacePreferences>>>
     export type ReplacePreferencesMutationBody = UpdatePreferencesRequest
     export type ReplacePreferencesMutationError = ErrorType<ErrorResponse>
-    export type ReplacePreferencesMutationVariables = {data: UpdatePreferencesRequest}
+    export type ReplacePreferencesMutationVariables = {data: UpdatePreferencesRequest;params?: ReplacePreferencesParams}
 
     /** @summary Replace the reader's settings and topics (full replacement) */
 export const useReplacePreferences = <TError = ErrorType<ErrorResponse>,
@@ -238,3 +248,103 @@ export const useReplacePreferences = <TError = ErrorType<ErrorResponse>,
       > => {
       return useMutation(getReplacePreferencesMutationOptions(options), queryClient);
     }
+    export const getGetTopicCatalogUrl = () => {
+
+
+
+
+  return `/api/preferences/catalog`
+}
+
+/**
+ * @summary Supported research topics and languages
+ */
+export const getTopicCatalog = async ( options?: Parameters<typeof apiFetch>[1]): Promise<TopicCatalog> => {
+
+  return apiFetch<TopicCatalog>(getGetTopicCatalogUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTopicCatalogQueryKey = () => {
+    return [
+    `/api/preferences/catalog`
+    ] as const;
+    }
+
+
+export const getGetTopicCatalogQueryOptions = <TData = Awaited<ReturnType<typeof getTopicCatalog>>, TError = ErrorType<ErrorResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTopicCatalog>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTopicCatalogQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTopicCatalog>>> = ({ signal }) => getTopicCatalog({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTopicCatalog>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTopicCatalogQueryResult = NonNullable<Awaited<ReturnType<typeof getTopicCatalog>>>
+export type GetTopicCatalogQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary Supported research topics and languages */
+export function useGetTopicCatalog<TData = Awaited<ReturnType<typeof getTopicCatalog>>, TError = ErrorType<ErrorResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTopicCatalog>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTopicCatalog>>,
+          TError,
+          Awaited<ReturnType<typeof getTopicCatalog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Supported research topics and languages */
+export function useGetTopicCatalog<TData = Awaited<ReturnType<typeof getTopicCatalog>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTopicCatalog>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTopicCatalog>>,
+          TError,
+          Awaited<ReturnType<typeof getTopicCatalog>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Supported research topics and languages */
+export function useGetTopicCatalog<TData = Awaited<ReturnType<typeof getTopicCatalog>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTopicCatalog>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Supported research topics and languages */
+export function useGetTopicCatalog<TData = Awaited<ReturnType<typeof getTopicCatalog>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTopicCatalog>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTopicCatalogQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+

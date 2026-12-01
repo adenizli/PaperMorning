@@ -1,0 +1,249 @@
+:root {
+  color-scheme: light;
+  --paper: #faf9f5;
+  --ink: #202821;
+  --forest: #203d32;
+  --burgundy: #873d35;
+  --muted: #526057;
+  --rule: #c4c9bd;
+  --highlight: #e9ede3;
+  --white: #fffefb;
+  --serif: Georgia, 'Times New Roman', serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: var(--sans);
+  background: var(--paper);
+  color: var(--ink);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 0;
+}
+a {
+  color: inherit;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.66;
+}
+input,
+select {
+  min-width: 0;
+}
+:focus-visible {
+  outline: 2px solid var(--burgundy);
+  outline-offset: 4px;
+}
+main:focus,
+section[tabindex='-1']:focus {
+  outline: none;
+}
+::selection {
+  background: #d2ded0;
+  color: var(--ink);
+}
+h1,
+h2,
+h3,
+h4,
+p,
+dl,
+dd,
+ul {
+  margin: 0;
+}
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--serif);
+  font-weight: 500;
+  line-height: 1.08;
+}
+p,
+li,
+dd {
+  overflow-wrap: anywhere;
+}
+svg {
+  flex: none;
+}
+[hidden] {
+  display: none !important;
+}
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 10;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+.shell {
+  width: min(100% - 80px, 1192px);
+  margin-inline: auto;
+}
+.wordmark {
+  display: inline-block;
+  font: 700 clamp(3rem, 7.2vw, 6.4rem)/0.88 var(--serif);
+  letter-spacing: -0.092em;
+  text-decoration: none;
+  padding-right: 0.092em;
+  color: var(--forest);
+  white-space: nowrap;
+}
+.wordmark span {
+  color: var(--burgundy);
+}
+.kicker {
+  display: block;
+  color: var(--burgundy);
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  line-height: 1.45;
+  text-transform: uppercase;
+}
+.metadata {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.button,
+.text-link {
+  display: inline-flex;
+  max-width: 100%;
+  width: fit-content;
+  align-items: center;
+  justify-content: center;
+  gap: 0.54rem;
+  min-height: 44px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.25;
+  text-decoration: none;
+}
+.button {
+  padding: 0.64rem 1.02rem;
+  border: 1px solid var(--forest);
+  border-radius: 2px;
+  background: var(--forest);
+  color: var(--white);
+}
+.button:hover:not(:disabled) {
+  background: #315347;
+  border-color: #315347;
+}
+.button.secondary {
+  color: var(--forest);
+  background: transparent;
+  border-color: var(--rule);
+}
+.button.secondary:hover:not(:disabled) {
+  background: var(--highlight);
+  border-color: var(--forest);
+}
+.button svg,
+.text-link svg,
+.source-link svg {
+  width: 1rem;
+  height: 1rem;
+}
+.text-link {
+  color: var(--forest);
+  text-underline-offset: 0.25em;
+}
+.text-link:hover {
+  text-decoration: underline;
+}
+.source-link {
+  color: var(--forest);
+  text-underline-offset: 0.18em;
+}
+.source-link svg {
+  display: inline;
+  vertical-align: -0.12em;
+  margin-inline-start: 0.25em;
+  width: 0.83em;
+  height: 0.83em;
+}
+.section-title {
+  border-top: 2px solid var(--forest);
+  padding-top: 0.75rem;
+  font-size: clamp(1.65rem, 3vw, 2.45rem);
+}
+.notice {
+  min-height: min(55vh, 440px);
+  padding: 3rem 1rem;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1rem;
+  text-align: center;
+}
+.notice-icon {
+  width: 2rem;
+  height: 2rem;
+  color: var(--burgundy);
+  stroke-width: 1.35;
+}
+.notice h1 {
+  font-size: clamp(2rem, 5vw, 3.65rem);
+}
+.notice p {
+  max-width: 38ch;
+  color: var(--muted);
+  line-height: 1.65;
+}
+.inline-error {
+  color: var(--burgundy);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.status-text {
+  color: var(--forest);
+  font-size: 0.87rem;
+  min-height: 1.4em;
+}
+.accessible-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 740px) {
+  .shell {
+    width: calc(100% - 36px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

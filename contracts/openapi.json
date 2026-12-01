@@ -67,6 +67,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests (rate limit).",
             "content": {
@@ -96,6 +106,16 @@
                 "description": "The HttpOnly, SameSite session cookie (3 hours).",
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -593,7 +613,17 @@
       },
       "put": {
         "operationId": "replacePreferences",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "preserveEmail",
+            "required": false,
+            "in": "query",
+            "description": "Preserve the stored email opt-in. A new preference record keeps the default opt-out.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -655,6 +685,46 @@
           }
         ],
         "summary": "Replace the reader's settings and topics (full replacement)",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/api/preferences/catalog": {
+      "get": {
+        "operationId": "getTopicCatalog",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Supported research topics and languages",
         "tags": [
           "preferences"
         ]
@@ -2088,6 +2158,47 @@
         "enum": [
           "ARTICLE",
           "OUTLOOK"
+        ]
+      },
+      "TopicCatalog": {
+        "type": "object",
+        "properties": {
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicCatalogEntry"
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReaderLanguage"
+            }
+          }
+        },
+        "required": [
+          "topics",
+          "languages"
+        ]
+      },
+      "TopicCatalogEntry": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicKey"
+              }
+            ]
+          },
+          "labelTr": {
+            "type": "string",
+            "example": "Robotik"
+          }
+        },
+        "required": [
+          "key",
+          "labelTr"
         ]
       },
       "TopicKey": {

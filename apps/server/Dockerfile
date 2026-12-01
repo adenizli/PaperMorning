@@ -44,7 +44,7 @@ COPY --from=build /repo/apps/server/dist ./dist
 COPY apps/server/package.json ./
 # Chromium headless shell + required system libraries (Playwright-managed), and fonts with full
 # Turkish/Unicode coverage. Fonts are installed from Debian packages, not vendored in the repo.
-RUN npx playwright install --with-deps --only-shell chromium \
+RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium \
  && apt-get update \
  && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core \
  && rm -rf /var/lib/apt/lists/* \

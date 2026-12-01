@@ -28,9 +28,11 @@
     "openapi:check": "npm run openapi:check -w @papermorning/server",
     "api-client:generate": "npm run generate -w @papermorning/api-client",
     "api-client:check": "npm run check -w @papermorning/api-client",
-    "web:dev": "npm run dev -w @papermorning/web",
+    "web:dev": "npm run dev -w @papermorning/web --",
     "web:build": "npm run build -w @papermorning/web",
-    "check:boundaries": "node scripts/check-workspace-boundaries.mjs"
+    "check:boundaries": "node scripts/check-workspace-boundaries.mjs",
+    "web:test": "npm run test:unit -w @papermorning/web --",
+    "web:test:browser": "npm run test:browser -w @papermorning/web --"
   },
   "devDependencies": {
     "prettier": "^3.10.1"

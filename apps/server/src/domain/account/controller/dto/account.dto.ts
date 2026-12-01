@@ -74,3 +74,21 @@ export class PreferencesResponseDto implements ReaderProfileModel {
   })
   deliveryLocalTime!: string;
 }
+
+@ApiSchema({ name: 'TopicCatalogEntry' })
+export class TopicCatalogEntryDto {
+  @ApiProperty({ enum: SUPPORTED_TOPIC_KEYS, enumName: 'TopicKey' })
+  key!: string;
+
+  @ApiProperty({ example: 'Robotik' })
+  labelTr!: string;
+}
+
+@ApiSchema({ name: 'TopicCatalog' })
+export class TopicCatalogDto {
+  @ApiProperty({ type: TopicCatalogEntryDto, isArray: true })
+  topics!: TopicCatalogEntryDto[];
+
+  @ApiProperty({ enum: SUPPORTED_LANGUAGES, enumName: 'ReaderLanguage', isArray: true })
+  languages!: ReaderLanguage[];
+}
