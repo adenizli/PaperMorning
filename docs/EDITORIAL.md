@@ -55,7 +55,7 @@ PaperMorning, okurun araştırma alanlarında **bu hafta ne olduğunu** yaklaş�
 
 Ek Claude çağrısı yoktur: makale başına bir yazı çağrısı ve sayı başına bir Ufuk Raporu çağrısı (önceki gibi). Ön sayfa, seçilmiş makalelerin kendi alanlarından kurulur.
 
-## Seçim puanları (`src/domain/publication/service/editorial.service.ts`)
+## Seçim puanları (`apps/server/src/domain/publication/service/editorial.service.ts`)
 
 | Puan | Kaynak | Not |
 |---|---|---|

@@ -1,10 +1,18 @@
-node_modules
-dist
+# Build context is the repository root; the server image needs only the workspace manifests,
+# the lockfile and apps/server/{src,tsconfig*.json}.
+**/node_modules
+**/dist
+**/coverage
 data
-coverage
-test
-docs
 .git
+.github
 .env
 .env.*
+docs
+contracts
+apps/server/test
+apps/web/*
+!apps/web/package.json
+packages/api-client/*
+!packages/api-client/package.json
 *.log

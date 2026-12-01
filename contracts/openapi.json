@@ -1,0 +1,2244 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "operationId": "login",
+        "parameters": [
+          {
+            "name": "x-papermorning-client",
+            "in": "header",
+            "description": "Send \"desktop\" from the Electron client to receive accessToken.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "desktop"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "headers": {
+              "Set-Cookie": {
+                "description": "The HttpOnly, SameSite session cookie (3 hours).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (validation errors or malformed parameters).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Log in; sets the session cookie (desktop clients also receive the token)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Session cookie cleared.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The HttpOnly, SameSite session cookie (3 hours).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Log out (clears the session cookie)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "operationId": "registerUser",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterUserRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (validation errors or malformed parameters).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with existing data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Register with username, email and password (no verification email)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "getHealth",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthDown"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Liveness and database connectivity",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/issues": {
+      "get": {
+        "operationId": "listIssues",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IssueSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "The reader's published (READY) issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{id}": {
+      "get": {
+        "operationId": "getIssue",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The reader's own issue.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (validation errors or malformed parameters).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (also returned for resources owned by another reader).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "One published issue: the frozen snapshot and the reader's votes",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{id}/feedback/{contentKey}": {
+      "put": {
+        "operationId": "voteOnContent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The reader's own issue.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "contentKey",
+            "required": true,
+            "in": "path",
+            "description": "An article key of the issue (\"a1\") or \"outlook\".",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feedback"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (validation errors or malformed parameters).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (also returned for resources owned by another reader).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Vote 👍 (1) or 👎 (-1) on an article or the Ufuk Raporu; replaces an earlier vote",
+        "tags": [
+          "feedback"
+        ]
+      }
+    },
+    "/api/issues/{id}/pdf": {
+      "get": {
+        "operationId": "downloadIssuePdf",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The reader's own issue.",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF bytes (attachment).",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "description": "attachment; filename=\"PaperMorning-<issueDate>.pdf\"",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "example": "private, no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (validation errors or malformed parameters).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (also returned for resources owned by another reader).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "The issue's verified, immutable PDF",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/me": {
+      "get": {
+        "operationId": "getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "The authenticated reader",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/preferences": {
+      "get": {
+        "operationId": "getPreferences",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "The reader's settings and topics",
+        "tags": [
+          "preferences"
+        ]
+      },
+      "put": {
+        "operationId": "replacePreferences",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePreferencesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request (validation errors or malformed parameters).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Replace the reader's settings and topics (full replacement)",
+        "tags": [
+          "preferences"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "PaperMorning API",
+    "description": "Personal science newspaper. Browsers authenticate with the HttpOnly session cookie set by login (same-origin requests; state-changing requests must be same-origin). The desktop client sends `X-PaperMorning-Client: desktop` at login and then `Authorization: Bearer`. Issue contents are frozen snapshots (schema versions 1-4) shared with the PDF.",
+    "version": "1.0.0",
+    "contact": {}
+  },
+  "tags": [
+    {
+      "name": "auth",
+      "description": "Registration, login and logout"
+    },
+    {
+      "name": "health",
+      "description": "Liveness"
+    },
+    {
+      "name": "account",
+      "description": "The authenticated reader"
+    },
+    {
+      "name": "preferences",
+      "description": "The reader's settings and topics"
+    },
+    {
+      "name": "issues",
+      "description": "The reader's published issues and their PDFs"
+    },
+    {
+      "name": "feedback",
+      "description": "Votes on articles and the Ufuk Raporu"
+    }
+  ],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "pm_session",
+        "description": "HttpOnly session cookie."
+      },
+      "bearerToken": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "Desktop client."
+      }
+    },
+    "schemas": {
+      "AcademicOpportunity": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "firstExperiment": {
+            "type": "string"
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risks": {
+            "type": "string"
+          },
+          "paperKeys": {
+            "description": "Paper keys of this issue (\"P1\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "question",
+          "hypothesis",
+          "firstExperiment",
+          "metrics",
+          "risks",
+          "paperKeys"
+        ]
+      },
+      "ArticleBody": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "string",
+            "nullable": true
+          },
+          "contribution": {
+            "type": "string",
+            "nullable": true
+          },
+          "findings": {
+            "type": "string"
+          },
+          "limitations": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "context",
+          "contribution",
+          "findings",
+          "limitations"
+        ]
+      },
+      "ArticleExcerpt": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "example": "E1"
+          },
+          "section": {
+            "type": "string",
+            "nullable": true
+          },
+          "page": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "ref",
+          "section",
+          "page"
+        ]
+      },
+      "ArticleFormat": {
+        "type": "string",
+        "enum": [
+          "FULL_PAGE",
+          "HALF_PAGE"
+        ],
+        "description": "v3."
+      },
+      "ArticleProvenance": {
+        "type": "object",
+        "properties": {
+          "analysisId": {
+            "type": "string"
+          },
+          "variantId": {
+            "type": "string"
+          },
+          "paperId": {
+            "type": "string"
+          },
+          "paperVersionId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "analysisId",
+          "variantId",
+          "paperId",
+          "paperVersionId"
+        ]
+      },
+      "ArticleRole": {
+        "type": "string",
+        "enum": [
+          "COVER",
+          "FEATURE",
+          "BRIEF"
+        ]
+      },
+      "ArticleSection": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArticleSectionKey"
+              }
+            ]
+          },
+          "heading": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "heading",
+          "body"
+        ]
+      },
+      "ArticleSectionKey": {
+        "type": "string",
+        "enum": [
+          "problem",
+          "before",
+          "new",
+          "evidence",
+          "limits"
+        ]
+      },
+      "ArticleSource": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "As supplied by the bibliographic source (may be long)."
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publishedAt": {
+            "type": "string",
+            "example": "2026-11-25"
+          },
+          "venue": {
+            "type": "string",
+            "nullable": true
+          },
+          "publicationStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PublicationStatus"
+              }
+            ]
+          },
+          "coverage": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContentCoverage"
+              }
+            ]
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceReference"
+            }
+          },
+          "excerpts": {
+            "description": "v4.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArticleExcerpt"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "authors",
+          "publishedAt",
+          "venue",
+          "publicationStatus",
+          "coverage",
+          "references"
+        ]
+      },
+      "ContentCoverage": {
+        "type": "string",
+        "enum": [
+          "ABSTRACT_ONLY",
+          "ABSTRACT_AND_EXCERPTS",
+          "FULL_TEXT"
+        ]
+      },
+      "CoverageWindow": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "example": "2026-11-22"
+          },
+          "until": {
+            "type": "string",
+            "example": "2026-11-29"
+          }
+        },
+        "required": [
+          "from",
+          "until"
+        ]
+      },
+      "DirectionKind": {
+        "type": "string",
+        "enum": [
+          "OBSERVATION",
+          "HYPOTHESIS",
+          "PREDICTION"
+        ]
+      },
+      "EditionCadence": {
+        "type": "string",
+        "enum": [
+          "DAILY",
+          "WEEKLY"
+        ]
+      },
+      "EditionInfo": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/CoverageWindow"
+          },
+          "coverageDays": {
+            "type": "integer"
+          },
+          "cadence": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EditionCadence"
+              }
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "coverage",
+          "coverageDays",
+          "cadence"
+        ]
+      },
+      "EmergingDirection": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DirectionKind"
+              }
+            ]
+          },
+          "evidenceStrength": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceStrength"
+              }
+            ]
+          },
+          "paperKeys": {
+            "description": "Paper keys of this issue (\"P1\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "statement",
+          "kind",
+          "evidenceStrength",
+          "paperKeys"
+        ]
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "integer",
+            "example": 404
+          },
+          "message": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "A message, or one message per failed constraint (validation errors)."
+          },
+          "error": {
+            "type": "string",
+            "example": "Not Found"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message"
+        ]
+      },
+      "EvidenceStrength": {
+        "type": "string",
+        "enum": [
+          "STRONG",
+          "MODERATE",
+          "LIMITED"
+        ]
+      },
+      "Feedback": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issueId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentKey": {
+            "type": "string",
+            "example": "a1"
+          },
+          "value": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackValue"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "issueId",
+          "contentKey",
+          "value",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "FeedbackRequest": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackValue"
+              }
+            ]
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "FeedbackValue": {
+        "type": "integer",
+        "enum": [
+          1,
+          -1
+        ]
+      },
+      "FrontPage": {
+        "type": "object",
+        "properties": {
+          "lead": {
+            "$ref": "#/components/schemas/FrontPageStory"
+          },
+          "stories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FrontPageStory"
+            }
+          },
+          "overview": {
+            "$ref": "#/components/schemas/OutlookClaim"
+          },
+          "figures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FrontPageFigure"
+            }
+          },
+          "outlookTeaser": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lead",
+          "stories",
+          "overview",
+          "figures",
+          "outlookTeaser"
+        ]
+      },
+      "FrontPageFigure": {
+        "type": "object",
+        "properties": {
+          "articleKey": {
+            "type": "string"
+          },
+          "paperKey": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "articleKey",
+          "paperKey",
+          "value",
+          "label"
+        ]
+      },
+      "FrontPageStory": {
+        "type": "object",
+        "properties": {
+          "articleKey": {
+            "type": "string"
+          },
+          "paperKey": {
+            "type": "string"
+          },
+          "format": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArticleFormat"
+              }
+            ]
+          },
+          "topicLabel": {
+            "type": "string"
+          },
+          "headline": {
+            "type": "string"
+          },
+          "teaser": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "articleKey",
+          "paperKey",
+          "format",
+          "topicLabel",
+          "headline",
+          "teaser"
+        ]
+      },
+      "GlossaryEntry": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "term",
+          "explanation"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          },
+          "database": {
+            "type": "string",
+            "enum": [
+              "up"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "database"
+        ]
+      },
+      "HealthDown": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "error"
+            ]
+          },
+          "database": {
+            "type": "string",
+            "enum": [
+              "down"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "database"
+        ]
+      },
+      "IndustryOpportunity": {
+        "type": "object",
+        "properties": {
+          "idea": {
+            "type": "string"
+          },
+          "need": {
+            "type": "string"
+          },
+          "pilot": {
+            "type": "string"
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "barriers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maturity": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OutlookMaturity"
+              }
+            ]
+          },
+          "paperKeys": {
+            "description": "Paper keys of this issue (\"P1\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "idea",
+          "need",
+          "pilot",
+          "metrics",
+          "barriers",
+          "maturity",
+          "paperKeys"
+        ]
+      },
+      "InsufficientEvidence": {
+        "type": "object",
+        "properties": {
+          "academic": {
+            "type": "string",
+            "nullable": true
+          },
+          "industry": {
+            "type": "string",
+            "nullable": true
+          },
+          "synthesis": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "academic",
+          "industry",
+          "synthesis"
+        ]
+      },
+      "Issue": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issueDate": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-11-29"
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IssueStatus"
+              }
+            ]
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "content": {
+            "description": "The frozen snapshot (schema 1-4).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IssueContent"
+              }
+            ]
+          },
+          "feedback": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "enum": [
+                1,
+                -1
+              ]
+            },
+            "description": "The reader's votes by content key (article key or 'outlook'): 1 or -1.",
+            "example": {
+              "a1": 1,
+              "outlook": -1
+            }
+          }
+        },
+        "required": [
+          "id",
+          "issueDate",
+          "status",
+          "publishedAt",
+          "content",
+          "feedback"
+        ]
+      },
+      "IssueArticle": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "a1",
+            "description": "Stable key inside the issue (anchors, feedback)."
+          },
+          "paperKey": {
+            "type": "string",
+            "example": "P1",
+            "description": "Citation label used by the Ufuk Raporu."
+          },
+          "role": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArticleRole"
+              }
+            ]
+          },
+          "topicKey": {
+            "type": "string"
+          },
+          "topicLabel": {
+            "type": "string"
+          },
+          "priority": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicPriority"
+              }
+            ]
+          },
+          "knowledgeLevel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeLevel"
+              }
+            ]
+          },
+          "headline": {
+            "type": "string"
+          },
+          "dek": {
+            "type": "string"
+          },
+          "whyItMatters": {
+            "type": "string"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArticleSection"
+            }
+          },
+          "glossary": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GlossaryEntry"
+            }
+          },
+          "notReported": {
+            "description": "v2.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "format": {
+            "description": "v3.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArticleFormat"
+              }
+            ]
+          },
+          "body": {
+            "description": "v3.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ArticleBody"
+              }
+            ]
+          },
+          "keyFigures": {
+            "description": "v3.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyFigure"
+            }
+          },
+          "teaser": {
+            "type": "string",
+            "description": "v3."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ArticleSource"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/ArticleProvenance"
+          }
+        },
+        "required": [
+          "key",
+          "paperKey",
+          "role",
+          "topicKey",
+          "topicLabel",
+          "priority",
+          "knowledgeLevel",
+          "headline",
+          "dek",
+          "whyItMatters",
+          "sections",
+          "glossary",
+          "source",
+          "provenance"
+        ]
+      },
+      "IssueContent": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "example": 4
+          },
+          "publicationName": {
+            "type": "string",
+            "example": "PaperMorning"
+          },
+          "issueDate": {
+            "type": "string",
+            "example": "2026-11-29"
+          },
+          "issueNumber": {
+            "type": "integer"
+          },
+          "language": {
+            "type": "string",
+            "example": "tr"
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/IssueCover"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "toc": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TocEntry"
+            }
+          },
+          "articles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssueArticle"
+            }
+          },
+          "edition": {
+            "description": "v3.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EditionInfo"
+              }
+            ]
+          },
+          "frontPage": {
+            "description": "v3.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FrontPage"
+              }
+            ]
+          },
+          "outlook": {
+            "$ref": "#/components/schemas/OutlookReport"
+          },
+          "editorialNotes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "publicationName",
+          "issueDate",
+          "issueNumber",
+          "language",
+          "generatedAt",
+          "cover",
+          "intro",
+          "toc",
+          "articles",
+          "outlook",
+          "editorialNotes"
+        ]
+      },
+      "IssueCover": {
+        "type": "object",
+        "properties": {
+          "headline": {
+            "type": "string"
+          },
+          "dek": {
+            "type": "string"
+          },
+          "articleKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "headline",
+          "dek",
+          "articleKey"
+        ]
+      },
+      "IssueStatus": {
+        "type": "string",
+        "enum": [
+          "FROZEN",
+          "READY"
+        ]
+      },
+      "IssueSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issueDate": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-11-29"
+          },
+          "issueNumber": {
+            "type": "integer"
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IssueStatus"
+              }
+            ]
+          },
+          "coverHeadline": {
+            "type": "string"
+          },
+          "articleCount": {
+            "type": "integer"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "issueDate",
+          "issueNumber",
+          "status",
+          "coverHeadline",
+          "articleCount",
+          "publishedAt"
+        ]
+      },
+      "KeyFigure": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "example": "%35"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ]
+      },
+      "KnowledgeLevel": {
+        "type": "string",
+        "enum": [
+          "BEGINNER",
+          "INTERMEDIATE",
+          "ADVANCED"
+        ]
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 254,
+            "description": "Username or email."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 1,
+            "maxLength": 128,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "identifier",
+          "password"
+        ]
+      },
+      "LoginResponse": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Session end (3 hours, never refreshed)."
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "Only for the desktop client (request header X-PaperMorning-Client: desktop): the token for Bearer transport."
+          }
+        },
+        "required": [
+          "user",
+          "expiresAt"
+        ]
+      },
+      "OutlookClaim": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "paperKeys": {
+            "description": "Paper keys of this issue (\"P1\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "statement",
+          "paperKeys"
+        ]
+      },
+      "OutlookDevelopment": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string"
+          },
+          "uncertainties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "falsifiers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "direction",
+          "uncertainties",
+          "falsifiers"
+        ]
+      },
+      "OutlookMaturity": {
+        "type": "string",
+        "enum": [
+          "RESEARCH",
+          "EARLY_PROTOTYPE",
+          "FIELD_TESTED"
+        ]
+      },
+      "OutlookMode": {
+        "type": "string",
+        "enum": [
+          "SINGLE_STUDY",
+          "CROSS_STUDY"
+        ],
+        "description": "v2."
+      },
+      "OutlookNextStep": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "measure": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "measure"
+        ]
+      },
+      "OutlookReport": {
+        "type": "object",
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "v2.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OutlookMode"
+              }
+            ]
+          },
+          "synthesis": {
+            "$ref": "#/components/schemas/OutlookClaim"
+          },
+          "emergingDirections": {
+            "description": "outlook-v4.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmergingDirection"
+            }
+          },
+          "weekOverview": {
+            "description": "outlook-v4.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OutlookClaim"
+              }
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutlookClaim"
+            }
+          },
+          "inferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutlookClaim"
+            }
+          },
+          "contrasts": {
+            "description": "v2.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutlookClaim"
+            }
+          },
+          "academicOpportunities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AcademicOpportunity"
+            }
+          },
+          "industryOpportunities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndustryOpportunity"
+            }
+          },
+          "development": {
+            "$ref": "#/components/schemas/OutlookDevelopment"
+          },
+          "nextStep": {
+            "$ref": "#/components/schemas/OutlookNextStep"
+          },
+          "insufficientEvidence": {
+            "$ref": "#/components/schemas/InsufficientEvidence"
+          },
+          "teaser": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "title",
+          "synthesis",
+          "evidence",
+          "inferences",
+          "academicOpportunities",
+          "industryOpportunities",
+          "development",
+          "nextStep",
+          "insufficientEvidence",
+          "teaser",
+          "model",
+          "promptVersion"
+        ]
+      },
+      "Preferences": {
+        "type": "object",
+        "properties": {
+          "reader": {
+            "$ref": "#/components/schemas/ReaderPreference"
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicPreference"
+            }
+          },
+          "deliveryLocalTime": {
+            "type": "string",
+            "description": "Daily delivery time in the reader's timezone (product constant).",
+            "example": "08:00"
+          }
+        },
+        "required": [
+          "reader",
+          "topics",
+          "deliveryLocalTime"
+        ]
+      },
+      "PublicationStatus": {
+        "type": "string",
+        "enum": [
+          "PREPRINT",
+          "PEER_REVIEWED",
+          "UNKNOWN"
+        ]
+      },
+      "ReaderLanguage": {
+        "type": "string",
+        "enum": [
+          "tr"
+        ]
+      },
+      "ReaderPreference": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "language": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReaderLanguage"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone name.",
+            "example": "Europe/Istanbul"
+          },
+          "dailyEmailEnabled": {
+            "type": "boolean",
+            "description": "Explicit opt-in to the daily email; false until enabled."
+          }
+        },
+        "required": [
+          "userId",
+          "language",
+          "timezone",
+          "dailyEmailEnabled"
+        ]
+      },
+      "RegisterUserRequest": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 32,
+            "pattern": "^[A-Za-z0-9_.-]+$",
+            "example": "okur"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 10,
+            "maxLength": 128,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "username",
+          "email",
+          "password"
+        ]
+      },
+      "SourceReference": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SourceReferenceKind"
+              }
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Source link as recorded (http or https)."
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "url"
+        ]
+      },
+      "SourceReferenceKind": {
+        "type": "string",
+        "enum": [
+          "LANDING",
+          "DOI",
+          "ARXIV",
+          "PDF"
+        ]
+      },
+      "TocEntry": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "a1"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TocEntryKind"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "kind"
+        ]
+      },
+      "TocEntryKind": {
+        "type": "string",
+        "enum": [
+          "ARTICLE",
+          "OUTLOOK"
+        ]
+      },
+      "TopicKey": {
+        "type": "string",
+        "enum": [
+          "artificial-intelligence",
+          "computer-architecture",
+          "quantum-physics",
+          "aerospace",
+          "medicine",
+          "robotics",
+          "climate-science"
+        ]
+      },
+      "TopicPreference": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "topicKey": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicKey"
+              }
+            ]
+          },
+          "priority": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicPriority"
+              }
+            ]
+          },
+          "knowledgeLevel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeLevel"
+              }
+            ]
+          }
+        },
+        "required": [
+          "userId",
+          "topicKey",
+          "priority",
+          "knowledgeLevel"
+        ]
+      },
+      "TopicPreferenceRequest": {
+        "type": "object",
+        "properties": {
+          "topicKey": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicKey"
+              }
+            ]
+          },
+          "priority": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicPriority"
+              }
+            ]
+          },
+          "knowledgeLevel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/KnowledgeLevel"
+              }
+            ]
+          }
+        },
+        "required": [
+          "topicKey",
+          "priority",
+          "knowledgeLevel"
+        ]
+      },
+      "TopicPriority": {
+        "type": "string",
+        "enum": [
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ]
+      },
+      "UpdatePreferencesRequest": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReaderLanguage"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "IANA timezone name.",
+            "example": "Europe/Istanbul"
+          },
+          "dailyEmailEnabled": {
+            "type": "boolean"
+          },
+          "topics": {
+            "maxItems": 7,
+            "description": "Full replacement of the reader's topics.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicPreferenceRequest"
+            }
+          }
+        },
+        "required": [
+          "language",
+          "timezone",
+          "dailyEmailEnabled",
+          "topics"
+        ]
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string",
+            "example": "okur"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "email",
+          "createdAt"
+        ]
+      }
+    }
+  }
+}

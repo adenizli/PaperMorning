@@ -158,7 +158,7 @@ Gerçek okurun teslim kaydını kirletmemek için **ayrı bir test okuru** kulla
 5. Aynı `delivery:send` komutunu tekrar çalıştırın → `ALREADY_SENT`, Mailpit'te hâlâ tek mesaj.
 6. Bitince: `docker compose stop mailpit`. Test okurunun e-posta tercihini kapatın.
 
-Bu test, otomatik testlerde de CI'da Mailpit'e karşı çalışır (`test/integration/mail/mailpit-delivery.spec.ts`).
+Bu test, otomatik testlerde de CI'da Mailpit'e karşı çalışır (`apps/server/test/integration/mail/mailpit-delivery.spec.ts`).
 
 ## 7. Gerçek SMTP ile uçtan uca test (sağlayıcı seçildikten sonra)
 
@@ -186,11 +186,11 @@ Zamanlayıcı yalnızca tek sunucu sürecinde çalışır; CLI süreçleri hiçb
 - `Chromium sandboxing failed!` → konteynerde sandbox açık kalmış. `system:check` → `pdf.sandbox`. Compose kurulumunda değer sabittir (`false`); imajı compose dışında çalıştırıyorsanız `PDF_CHROMIUM_SANDBOX`'ı kaldırın veya `auto` yapın. Konteyner içinde açık `true` açılışta reddedilir.
 - `publication:prepare` → `exit=1`, `retry.errorKind=NOT_CONFIGURED` → `ANTHROPIC_API_KEY` eksik.
 - `exit=1`, `retry.errorKind=BUDGET_EXCEEDED` → günlük bütçe (`LLM_DAILY_BUDGET_USD`, UTC günü) doldu; `llm:usage`.
-- PDF yer imleri (bookmark) aynı başlığı iki kez gösteriyorsa: Linux'taki Chromium, sayfaya taşınan başlıkları yer imi başlığında tekrarlar. Renderer bunu bayt güvenli biçimde onarır (`src/service/pdf/pdf-outline.ts`); eski şablonla üretilmiş yayımlanmış PDF'ler değiştirilmez.
+- PDF yer imleri (bookmark) aynı başlığı iki kez gösteriyorsa: Linux'taki Chromium, sayfaya taşınan başlıkları yer imi başlığında tekrarlar. Renderer bunu bayt güvenli biçimde onarır (`apps/server/src/service/pdf/pdf-outline.ts`); eski şablonla üretilmiş yayımlanmış PDF'ler değiştirilmez.
 
 ## 10. Doğrulama hatasından (`VALIDATION_FAILED`) sonra devam
 
-Sayısal denetim (`src/common/text/numeric-claims.ts`) sayıları **değerle** karşılaştırır: kaynaktaki "Thirty-two" çıktıdaki "32"yi, "470,000" Türkçe "470.000" ve "470 bin"i karşılar; "470" tek başına, "33", "1.200" (kaynak "1.2") veya "%75" (kaynak "%15–60") yine reddedilir. Hata mesajı alanı ve yakın metni gösterir: `numbers not present in the analysis/abstract: 470 [sections[evidence].body: "…470 deneme koşusunu…"]`.
+Sayısal denetim (`apps/server/src/common/text/numeric-claims.ts`) sayıları **değerle** karşılaştırır: kaynaktaki "Thirty-two" çıktıdaki "32"yi, "470,000" Türkçe "470.000" ve "470 bin"i karşılar; "470" tek başına, "33", "1.200" (kaynak "1.2") veya "%75" (kaynak "%15–60") yine reddedilir. Hata mesajı alanı ve yakın metni gösterir: `numbers not present in the analysis/abstract: 470 [sections[evidence].body: "…470 deneme koşusunu…"]`.
 
 Sayıya yapışık harfler türüne göre okunur ve kaynakta **aynı türden** kanıt ister: Türkçe "3B" (üç boyutlu) ile "3D", "3 boyutlu", "three-dimensional" boyuttur; "7B parametre" milyardır. Türkçe "nB" bağlamla ayrılır ("parametre", "token", "$" → milyar; "poz", "görüntü", "nokta bulutu" … → boyut; aksi halde iki okuma da kendi kanıtıyla). Kaynaktaki "3D", "3 milyar"ı veya "3B parametre"yi desteklemez; "128-dimensional", "128 görev"i desteklemez. Ayrık "4 K" ve "300 kelvin" açık sıcaklıktır: yalnızca kaynaktaki kelvin kanıtıyla desteklenir (küçük sayı toleransı yok, "300 tasks" desteklemez); bitişik "4K" binlik veya kelvin olabilir, her okuma kendi kanıtını ister. Kalan, bilerek katı bırakılan belirsizlikler (molar "M", tesla/trilyon "T", "4K video") `numeric-claims.ts` başında listelenmiştir.
 
@@ -586,7 +586,7 @@ Geri alma: önceki SHA'ya dönmek yeterlidir (§20). Yeni tablolar eski kodla ok
 
 ## 22. Kanıt yanlış pozitifi, makale çıkarma ve `--force` (2026-11-29 incelemesi)
 
-- **Doğrulama düzeltmesi:** Kaynak kendini açıkça ileriye dönük/deneysel olmayan bir öneri olarak tanıtıyorsa ("The working edition is prospective rather than experimental.", "Prospective, nonclinical research proposals.") yazının bu nitelemeyi aktarması kabul edilir. Belirli bir deneyin veya uygulanabilirliğin sınanmadığı iddiaları yine reddedilir. Üretim cümlesi ve kaydı `test/fixtures/production-2026-11-29.fixture.ts` içinde regresyon testidir; tam dışa aktarımla yerelde: `PM_REGRESSION_FILE=<dosya> npm run test:unit -- --runTestsByPath test/unit/publication/production-regression.spec.ts`.
+- **Doğrulama düzeltmesi:** Kaynak kendini açıkça ileriye dönük/deneysel olmayan bir öneri olarak tanıtıyorsa ("The working edition is prospective rather than experimental.", "Prospective, nonclinical research proposals.") yazının bu nitelemeyi aktarması kabul edilir. Belirli bir deneyin veya uygulanabilirliğin sınanmadığı iddiaları yine reddedilir. Üretim cümlesi ve kaydı `apps/server/test/fixtures/production-2026-11-29.fixture.ts` içinde regresyon testidir; tam dışa aktarımla yerelde: `PM_REGRESSION_FILE=<dosya> npm run test:unit -- --runTestsByPath test/unit/publication/production-regression.spec.ts`.
 - **Makale çıkarma:** Bir yazı sınırlı deneme hakkını (3) **doğrulama hatalarıyla** tüketirse ve geri kalan sayı mevcut kurallara uyuyorsa (en az bir makale, manşet tam sayfa) o makale sayıdan çıkarılır; `checkpoint.omitted` (neden, deneme sayısı) ve log kaydı tutulur, Ufuk Raporu ve düzen kalan makalelerden kurulur. Altyapı, bütçe veya kira hataları makale çıkarmaz. `publication:prepare` çıktısında `omitted` alanı.
 - **`publication:prepare --force`:** yalnızca yeniden deneme bekleme süresini (back-off) atlar. Etkin kira, deneme sınırı, kalıcı hata, doğrulama ve günlük LLM bütçesi aynen geçerlidir. Ücretli bir denemedir; onay gerekir.
 
@@ -924,3 +924,33 @@ diff <(grep -v cb672965-636e-42b8-8aba-0ec01ccf3a9c "$BACKUP/ready-after.txt") "
 ```
 
 Geri alma: önceki SHA'ya dönmek yeterlidir; şema değişmedi. READY olmuş bir sayı ve PDF'i geri alınmaz ve değişmez. Kurtarma başarısız olursa sayı FROZEN kalır ve hata ile denetim kaydı çalıştırmada görünür. İkinci bir kurtarma yalnızca yeni bir kuru çalıştırma ile mümkündür (en fazla 2).
+
+## 29. Monorepo geçişi (npm workspaces): kurulum etkileri
+
+Depo tek monorepo oldu: sunucu `apps/server` altına taşındı (`@papermorning/server`). Web istemcisi `apps/web`, üretilen API istemcisi `packages/api-client`, API sözleşmesi `contracts/openapi.json`. Kökte tek `package.json` ve tek `package-lock.json` vardır. İş mantığı, şema, migration ve yayımlanmış sayılar değişmedi.
+
+**Değişmeyenler:**
+- Compose projesi (`-p papermorning`), servis adları (`server`, `postgres`), isimli volume'ler (`postgres-data`, `papermorning-data`), veritabanı ayarları ve özel PDF deposu (`/data`).
+- İmajın çalışma düzeni aynıdır: `/app/dist`, `/app/node_modules`. Bu yüzden `"${DC[@]}" exec -T server node dist/bootstrap/cli.js …` komutları ve açılıştaki migration komutu aynen çalışır.
+- `.env` depo kökünde kalır.
+- Host'ta kökten `npm run cli -- …`, `npm run build`, `npm test` çalışmaya devam eder (sunucu çalışma alanına yönlendirilir).
+
+**Değişenler:**
+- `docker-compose.yml`, imajı depo kökü bağlamıyla `apps/server/Dockerfile` üzerinden kurar.
+- Geveze'deki yerel `docker-compose.geveze.yml` bir `build:` anahtarı tanımlıyorsa kaldırılmalı ya da aynı bağlam ve Dockerfile'a çevrilmelidir. Aşağıdaki kontrol bunu doğrular.
+- İlk kurulum tüm katmanları yeniden oluşturur.
+
+```bash
+# §20 akışında, build'den önce:
+"${DC[@]}" config --format json | jq -e '
+  .services.server.build.dockerfile == "apps/server/Dockerfile" and
+  (.services.server.build.context | endswith("/papermorning"))
+' >/dev/null
+"${DC[@]}" config --format json | jq -r '.volumes | keys[]'    # postgres-data, papermorning-data
+"${DC[@]}" build server
+"${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js pdf:smoke | jq -e '.outcome == "OK"'
+```
+
+**API belgeleri:** `API_DOCS_ENABLED` üretimde varsayılan olarak kapalıdır (`/api/docs` ve `/api/openapi.json` 404 döner). Kanonik sözleşme depodaki `contracts/openapi.json` dosyasıdır. Açmak gerekirse yalnızca güvenilir ağda ve bilinçli olarak `.env` içinde `API_DOCS_ENABLED=true` ayarlayın. Belge kimlik doğrulaması istemez, ancak sır içermez. `system:check` çıktısındaki `apiDocs.enabled` alanı geçerli durumu gösterir.
+
+Geri alma: önceki SHA'ya dönüp yeniden kurmak yeterlidir. Veri ve volume'ler etkilenmez.

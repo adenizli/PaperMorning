@@ -1,0 +1,26 @@
+{
+  "name": "@papermorning/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "PaperMorning HTTP API client generated from contracts/openapi.json by Orval (models, fetch functions, TanStack Query hooks). src/generated is never edited by hand.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "orval --config orval.config.ts",
+    "check": "orval --config orval.config.ts && git diff --exit-code -- src/generated && test -z \"$(git ls-files --others --exclude-standard -- src/generated)\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "^5.0.0"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "5.107.1",
+    "orval": "8.47.0",
+    "typescript": "~5.8"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

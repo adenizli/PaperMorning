@@ -18,7 +18,10 @@ services:
       retries: 10
 
   server:
-    build: .
+    # Repository root as context (npm workspaces); the image layout is unchanged.
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env
