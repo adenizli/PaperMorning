@@ -217,6 +217,17 @@ test('persists article, report and independent preferences while preserving emai
   await page.getByLabel('Robotik bilgi düzeyi').selectOption('ADVANCED');
   await page.getByLabel('Tıp', { exact: true }).check();
   await expect(page.getByLabel('Tıp önceliği')).toHaveValue('MEDIUM');
+  for (const topic of [
+    'Radyo frekansı (RF)',
+    'Havacılık ve uzay',
+    'Makine öğrenmesi (ML)',
+    'Doğal dil işleme (NLP)',
+  ]) {
+    await page.getByLabel(topic, { exact: true }).check();
+  }
+  await page.getByLabel('Radyo frekansı (RF) önceliği').selectOption('HIGH');
+  await page.getByLabel('Sayı başına en fazla yazı').selectOption('15');
+
   await nav.getByRole('link', { name: 'Arşiv' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('button', { name: 'Düzenlemeye dön' }).click();
@@ -238,6 +249,10 @@ test('persists article, report and independent preferences while preserving emai
   await expect(page.getByLabel('Robotik bilgi düzeyi')).toHaveValue('ADVANCED');
   await expect(page.getByLabel('Saat dilimi', { exact: true })).toHaveValue('UTC');
   await expect(page.getByLabel('Tıp', { exact: true })).toBeChecked();
+  await expect(page.getByLabel('Radyo frekansı (RF) önceliği')).toHaveValue('HIGH');
+  await expect(page.getByLabel('Doğal dil işleme (NLP)', { exact: true })).toBeChecked();
+  await expect(page.getByLabel('Sayı başına en fazla yazı')).toHaveValue('15');
+  expect(preferences.get(alice.id)?.reader.articleLimit).toBe(15);
 });
 
 test('recovers from session, archive and PDF errors and downloads stored bytes', async ({

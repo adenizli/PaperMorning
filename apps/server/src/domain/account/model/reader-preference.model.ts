@@ -13,6 +13,8 @@ export interface ReaderPreferenceModel {
   timezone: string;
   /** Explicit opt-in; false until the reader enables it. */
   dailyEmailEnabled: boolean;
+  /** Null or absent uses the default edition size. */
+  articleLimit?: number | null;
 }
 
 export function defaultReaderPreference(userId: string): ReaderPreferenceModel {
@@ -21,6 +23,7 @@ export function defaultReaderPreference(userId: string): ReaderPreferenceModel {
     language: DEFAULT_LANGUAGE,
     timezone: DEFAULT_TIMEZONE,
     dailyEmailEnabled: false,
+    articleLimit: null,
   };
 }
 

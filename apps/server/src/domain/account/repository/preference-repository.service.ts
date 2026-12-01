@@ -70,6 +70,7 @@ function toReaderModel(entity: ReaderPreferenceEntity): ReaderPreferenceModel {
     language: entity.language as ReaderLanguage,
     timezone: entity.timezone,
     dailyEmailEnabled: entity.dailyEmailEnabled,
+    articleLimit: entity.articleLimit,
   };
 }
 

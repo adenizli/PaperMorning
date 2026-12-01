@@ -96,6 +96,53 @@ describe('print layout (real Chromium, issue-print-v6)', () => {
     },
   );
 
+  it('keeps all fifteen articles and a double-digit citation in the A4 edition', async () => {
+    const content = releaseEdition(6);
+    const template = content.articles[5];
+    const more = Array.from({ length: 9 }, (_, index) => {
+      const number = index + 7;
+      return {
+        ...template,
+        key: `a${number}`,
+        paperKey: `P${number}`,
+        headline: `Araştırma eki ${number}`,
+        provenance: {
+          analysisId: `extra-analysis-${number}`,
+          variantId: `extra-variant-${number}`,
+          paperId: `extra-paper-${number}`,
+          paperVersionId: `extra-version-${number}`,
+        },
+      };
+    });
+    content.articles.push(...more);
+    content.toc.splice(
+      6,
+      0,
+      ...more.map(({ key, headline }) => ({ key, title: headline, kind: 'ARTICLE' as const })),
+    );
+    content.frontPage!.stories.push(
+      ...more.map(({ key, paperKey, topicLabel, headline, dek }) => ({
+        articleKey: key,
+        paperKey,
+        format: 'HALF_PAGE' as const,
+        topicLabel,
+        headline,
+        teaser: dek,
+      })),
+    );
+    content.outlook.evidence.push({
+      statement: 'Son araştırma eki ortak ölçüm çerçevesini açıklıyor.',
+      paperKeys: ['P15'],
+    });
+    const doc = await render('netlab-15', content);
+    expect(doc.outline[0].items.map(({ title }) => title)).toEqual([
+      ...content.articles.map(({ headline }) => headline),
+      content.outlook.title,
+    ]);
+    expect(pageOf(doc, 'Araştırma eki 15')).toBeGreaterThan(0);
+    expect(doc.pageTexts.join(' ').replace(/\s/g, '')).toContain('[P15]');
+  });
+
   it('one paper (first-issue volume, v1 snapshot): a compact briefing instead of nine pages', async () => {
     const content = firstIssueLike();
     const doc = await render('single-v1-first-issue-volume', content);

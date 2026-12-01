@@ -29,6 +29,18 @@ Sunucu başka bir yerel porttaysa `PAPERMORNING_API=http://127.0.0.1:3187 npm ru
 komutunu kullanın. Bu değer tarayıcı paketine girmez. `npm run web:build`,
 `apps/web/dist` dizinine yazar.
 
+## Araştırma konuları ve sayı boyutu
+
+Okurlar Tercihler sayfasında RF, Havacılık ve Uzay, Makine Öğrenmesi ve NLP'yi
+ayrı ayrı seçebilir. Her konu için öncelik ve bilgi düzeyi belirlenir. Sayı boyutu
+varsayılan sekiz yazıdır. Okur 10–15 arasında bir üst sınır seçebilir. Uygun
+araştırma sayısı ve bütçe gerçek yazı sayısını belirler.
+
+`PUBLICATION_MAX_ARTICLES` kurulum tavanıdır ve 1–15 arası değer alır. Bu değeri
+önceki bir kurulumda sekiz olarak sabitlediyseniz, okurların 15'e kadar
+çıkabilmesi için onaylı kurulumda değeri 15 yapın. Kaydedilmiş tercihler yeni
+sayı planlarına uygulanır.
+
 ## Oturum ve CSRF
 
 - Tarayıcı oturumu, varsayılan adı `pm_session` olan, `/api` yoluyla sınırlı,

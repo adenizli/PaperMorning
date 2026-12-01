@@ -11,6 +11,9 @@ export type TopicKey = typeof TopicKey[keyof typeof TopicKey];
 
 export const TopicKey = {
   'artificial-intelligence': 'artificial-intelligence',
+  'machine-learning': 'machine-learning',
+  'natural-language-processing': 'natural-language-processing',
+  'radio-frequency': 'radio-frequency',
   'computer-architecture': 'computer-architecture',
   'quantum-physics': 'quantum-physics',
   aerospace: 'aerospace',

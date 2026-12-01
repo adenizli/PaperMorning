@@ -28,6 +28,24 @@ describe('rule screening', () => {
     ).toBe('ACCEPT');
   });
 
+  it('requires an RF signal even within a broad arXiv category', () => {
+    const rf = findTopic('radio-frequency')!;
+    expect(
+      scoreByRules(rf, {
+        title: 'A speech enhancement benchmark',
+        abstract: longAbstract('Noise suppression in voice recordings.'),
+        categories: ['eess.SP'],
+      }).verdict,
+    ).toBe('REJECT');
+    expect(
+      scoreByRules(rf, {
+        title: 'Microwave antenna measurements',
+        abstract: longAbstract('We measure losses in a radio-frequency circuit.'),
+        categories: ['eess.SP'],
+      }).verdict,
+    ).toBe('ACCEPT');
+  });
+
   it('marks a single weak abstract mention as ambiguous rather than discarding it', () => {
     const result = scoreByRules(robotics, {
       title: 'Materials study',

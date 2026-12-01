@@ -40,6 +40,7 @@ describe('Reader preferences (e2e)', () => {
     expect(response.body).toEqual({
       topics: TOPIC_CATALOG.map(({ key, labelTr }) => ({ key, labelTr })),
       languages: ['tr'],
+      articleLimits: { min: 10, max: 15, default: 8, serverMax: 15 },
     });
   });
 
@@ -51,10 +52,48 @@ describe('Reader preferences (e2e)', () => {
         language: 'tr',
         timezone: 'Europe/Istanbul',
         dailyEmailEnabled: false,
+        articleLimit: null,
       },
       topics: [],
       deliveryLocalTime: '08:00',
     });
+  });
+
+  it('stores the selected NetLab topics and custom article ceiling per reader', async () => {
+    const topicKeys = [
+      'radio-frequency',
+      'aerospace',
+      'machine-learning',
+      'natural-language-processing',
+    ];
+    const input = {
+      ...prefsA,
+      articleLimit: 15,
+      topics: topicKeys.map((topicKey) => ({
+        topicKey,
+        priority: 'HIGH',
+        knowledgeLevel: 'ADVANCED',
+      })),
+    };
+    const write = (body: object) =>
+      http().put('/api/preferences').set('Cookie', a.cookie).send(body);
+    const read = (session: TestSession) =>
+      http().get('/api/preferences').set('Cookie', session.cookie);
+    await write(input).expect(200);
+    const saved = await read(a).expect(200);
+    expect(saved.body.reader.articleLimit).toBe(15);
+    expect(saved.body.topics.map(({ topicKey }: { topicKey: string }) => topicKey).sort()).toEqual(
+      topicKeys.sort(),
+    );
+    const other = await read(b).expect(200);
+    expect(other.body.reader.articleLimit).toBeNull();
+    for (const articleLimit of [9, 16, 12.5, '15']) {
+      await write({ ...input, articleLimit }).expect(400);
+    }
+    await write(prefsA).expect(200);
+    expect((await read(a).expect(200)).body.reader.articleLimit).toBe(15);
+    await write({ ...input, articleLimit: null }).expect(200);
+    expect((await read(a).expect(200)).body.reader.articleLimit).toBeNull();
   });
 
   it('preserves the current email opt-in during reading-only changes', async () => {

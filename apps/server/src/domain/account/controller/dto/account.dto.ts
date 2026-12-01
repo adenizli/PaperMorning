@@ -1,4 +1,8 @@
-import { ApiProperty, ApiSchema } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
+import {
+  MAX_ARTICLE_LIMIT,
+  MIN_CUSTOM_ARTICLE_LIMIT,
+} from '../../../../common/publication/article-limits';
 import { SUPPORTED_TOPIC_KEYS } from '../../../../common/topic/topic-catalog';
 import {
   DAILY_DELIVERY_LOCAL_TIME,
@@ -43,6 +47,14 @@ export class ReaderPreferenceDto implements ReaderPreferenceModel {
 
   @ApiProperty({ description: 'Explicit opt-in to the daily email; false until enabled.' })
   dailyEmailEnabled!: boolean;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: MIN_CUSTOM_ARTICLE_LIMIT,
+    maximum: MAX_ARTICLE_LIMIT,
+    nullable: true,
+  })
+  articleLimit?: number | null;
 }
 
 @ApiSchema({ name: 'TopicPreference' })
@@ -84,6 +96,21 @@ export class TopicCatalogEntryDto {
   labelTr!: string;
 }
 
+@ApiSchema({ name: 'EditionArticleLimits' })
+export class EditionArticleLimitsDto {
+  @ApiProperty({ type: 'integer', example: 10 })
+  min!: number;
+
+  @ApiProperty({ type: 'integer', example: 15 })
+  max!: number;
+
+  @ApiProperty({ type: 'integer', example: 8 })
+  default!: number;
+
+  @ApiProperty({ type: 'integer', example: 15 })
+  serverMax!: number;
+}
+
 @ApiSchema({ name: 'TopicCatalog' })
 export class TopicCatalogDto {
   @ApiProperty({ type: TopicCatalogEntryDto, isArray: true })
@@ -91,4 +118,7 @@ export class TopicCatalogDto {
 
   @ApiProperty({ enum: SUPPORTED_LANGUAGES, enumName: 'ReaderLanguage', isArray: true })
   languages!: ReaderLanguage[];
+
+  @ApiProperty({ type: EditionArticleLimitsDto })
+  articleLimits!: EditionArticleLimitsDto;
 }

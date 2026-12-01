@@ -1029,6 +1029,33 @@
           "PREDICTION"
         ]
       },
+      "EditionArticleLimits": {
+        "type": "object",
+        "properties": {
+          "min": {
+            "type": "integer",
+            "example": 10
+          },
+          "max": {
+            "type": "integer",
+            "example": 15
+          },
+          "default": {
+            "type": "integer",
+            "example": 8
+          },
+          "serverMax": {
+            "type": "integer",
+            "example": 15
+          }
+        },
+        "required": [
+          "min",
+          "max",
+          "default",
+          "serverMax"
+        ]
+      },
       "EditionCadence": {
         "type": "string",
         "enum": [
@@ -2058,6 +2085,12 @@
           "dailyEmailEnabled": {
             "type": "boolean",
             "description": "Explicit opt-in to the daily email; false until enabled."
+          },
+          "articleLimit": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 15,
+            "nullable": true
           }
         },
         "required": [
@@ -2174,11 +2207,15 @@
             "items": {
               "$ref": "#/components/schemas/ReaderLanguage"
             }
+          },
+          "articleLimits": {
+            "$ref": "#/components/schemas/EditionArticleLimits"
           }
         },
         "required": [
           "topics",
-          "languages"
+          "languages",
+          "articleLimits"
         ]
       },
       "TopicCatalogEntry": {
@@ -2205,6 +2242,9 @@
         "type": "string",
         "enum": [
           "artificial-intelligence",
+          "machine-learning",
+          "natural-language-processing",
+          "radio-frequency",
           "computer-architecture",
           "quantum-physics",
           "aerospace",
@@ -2307,8 +2347,15 @@
           "dailyEmailEnabled": {
             "type": "boolean"
           },
+          "articleLimit": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 15,
+            "nullable": true,
+            "description": "Custom maximum per issue. Null restores the default. Omission preserves the saved choice."
+          },
           "topics": {
-            "maxItems": 7,
+            "maxItems": 10,
             "description": "Full replacement of the reader's topics.",
             "type": "array",
             "items": {

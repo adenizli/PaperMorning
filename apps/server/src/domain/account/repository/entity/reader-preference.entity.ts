@@ -1,7 +1,16 @@
-import { Column, Entity, JoinColumn, OneToOne, PrimaryColumn, UpdateDateColumn } from 'typeorm';
+import {
+  Check,
+  Column,
+  Entity,
+  JoinColumn,
+  OneToOne,
+  PrimaryColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 import { UserEntity } from './user.entity';
 
 @Entity('reader_preference')
+@Check('CHK_reader_preference_article_limit', '"article_limit" BETWEEN 10 AND 15')
 export class ReaderPreferenceEntity {
   @PrimaryColumn({ type: 'uuid' })
   userId!: string;
@@ -18,6 +27,9 @@ export class ReaderPreferenceEntity {
 
   @Column({ type: 'boolean', default: false })
   dailyEmailEnabled!: boolean;
+
+  @Column({ type: 'smallint', nullable: true })
+  articleLimit!: number | null;
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;

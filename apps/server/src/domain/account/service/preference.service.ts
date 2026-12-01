@@ -1,4 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  MAX_ARTICLE_LIMIT,
+  MIN_CUSTOM_ARTICLE_LIMIT,
+} from '../../../common/publication/article-limits';
 import { isSupportedTopicKey } from '../../../common/topic/topic-catalog';
 import type { UpdatePreferencesInput } from '../model/crud/update-preferences.input';
 import type { ReaderProfileModel, ReaderScheduleModel } from '../model/reader-profile.model';
@@ -43,6 +47,13 @@ export class PreferenceService {
     }
     if (!isValidIanaTimezone(input.timezone))
       problems.push('timezone must be a valid IANA timezone');
+    const limit = input.articleLimit;
+    if (
+      limit != null &&
+      (!Number.isInteger(limit) || limit < MIN_CUSTOM_ARTICLE_LIMIT || limit > MAX_ARTICLE_LIMIT)
+    ) {
+      problems.push('articleLimit must be an integer between 10 and 15');
+    }
     const seen = new Set<string>();
     for (const topic of input.topics) {
       if (!isSupportedTopicKey(topic.topicKey))
@@ -68,6 +79,7 @@ export class PreferenceService {
         language: input.language,
         timezone: input.timezone,
         dailyEmailEnabled: input.dailyEmailEnabled,
+        ...(limit === undefined ? {} : { articleLimit: limit }),
       },
       topics,
       preserveEmail,

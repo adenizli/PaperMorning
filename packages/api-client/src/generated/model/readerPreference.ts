@@ -14,4 +14,10 @@ export interface ReaderPreference {
   timezone: string;
   /** Explicit opt-in to the daily email; false until enabled. */
   dailyEmailEnabled: boolean;
+  /**
+     * @minimum 10
+     * @maximum 15
+     * @nullable
+     */
+  articleLimit?: number | null;
 }

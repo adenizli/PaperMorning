@@ -89,6 +89,20 @@ describe('arXiv adapter', () => {
     expect(await client.search({ ...query, arxivCategories: [] })).toEqual([]);
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
+
+  it('adds a title or abstract filter for broad RF categories', async () => {
+    const fetchFn = jest.fn().mockResolvedValue(new Response(fixture('arxiv-feed.xml')));
+    await new ArxivClient(fetchFn, http, 0).search({
+      ...query,
+      arxivCategories: ['eess.SP', 'physics.app-ph'],
+      keywords: ['radio frequency', 'antenna'],
+      requireKeywordMatch: true,
+    });
+    const url = new URL(fetchFn.mock.calls[0][0] as string);
+    expect(url.searchParams.get('search_query')).toBe(
+      '(cat:eess.SP OR cat:physics.app-ph) AND submittedDate:[202611150000 TO 202611222359] AND (ti:"radio frequency" OR abs:"radio frequency" OR ti:"antenna" OR abs:"antenna")',
+    );
+  });
 });
 
 describe('HTTP helper', () => {

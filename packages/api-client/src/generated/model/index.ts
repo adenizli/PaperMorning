@@ -18,6 +18,7 @@ export * from './articleSource';
 export * from './contentCoverage';
 export * from './coverageWindow';
 export * from './directionKind';
+export * from './editionArticleLimits';
 export * from './editionCadence';
 export * from './editionInfo';
 export * from './emergingDirection';

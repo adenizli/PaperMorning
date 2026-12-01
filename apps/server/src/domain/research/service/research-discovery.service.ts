@@ -39,6 +39,7 @@ export class ResearchDiscoveryService {
     const search = await this.sources.search({
       keywords: topic.keywords,
       arxivCategories: topic.arxivCategories,
+      ...(topic.requireKeywordMatch ? { requireKeywordMatch: true } : {}),
       from: window.from,
       until: window.until,
       limit: limitPerSource,

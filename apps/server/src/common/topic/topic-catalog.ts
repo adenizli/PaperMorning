@@ -9,6 +9,8 @@ export interface TopicDefinition {
   arxivCategories: string[];
   /** Lower-case keywords/phrases used for OpenAlex search and deterministic rule screening. */
   keywords: string[];
+  /** Require topical vocabulary when the arXiv category covers unrelated fields. */
+  requireKeywordMatch?: boolean;
 }
 
 export const TOPIC_CATALOG: readonly TopicDefinition[] = [
@@ -23,6 +25,57 @@ export const TOPIC_CATALOG: readonly TopicDefinition[] = [
       'deep learning',
       'reinforcement learning',
       'artificial intelligence',
+    ],
+  },
+  {
+    key: 'machine-learning',
+    labelTr: 'Makine öğrenmesi (ML)',
+    arxivCategories: ['cs.LG', 'stat.ML'],
+    keywords: [
+      'machine learning',
+      'deep learning',
+      'representation learning',
+      'reinforcement learning',
+      'self-supervised learning',
+      'neural network',
+      'training dynamics',
+      'model generalization',
+    ],
+  },
+  {
+    key: 'natural-language-processing',
+    labelTr: 'Doğal dil işleme (NLP)',
+    arxivCategories: ['cs.CL'],
+    keywords: [
+      'natural language processing',
+      'language model',
+      'machine translation',
+      'text summarization',
+      'information extraction',
+      'question answering',
+      'computational linguistics',
+      'speech recognition',
+    ],
+  },
+  {
+    key: 'radio-frequency',
+    labelTr: 'Radyo frekansı (RF)',
+    arxivCategories: ['eess.SP', 'physics.app-ph', 'physics.ins-det', 'cs.NI'],
+    requireKeywordMatch: true,
+    keywords: [
+      'radio frequency',
+      'radio-frequency',
+      'rf circuit',
+      'antenna',
+      'wireless communications',
+      'microwave',
+      'millimeter wave',
+      'millimeter-wave',
+      'wireless beamforming',
+      'software-defined radio',
+      'spectrum sensing',
+      'radio propagation',
+      'channel estimation',
     ],
   },
   {
@@ -48,7 +101,18 @@ export const TOPIC_CATALOG: readonly TopicDefinition[] = [
     key: 'aerospace',
     labelTr: 'Havacılık ve uzay',
     arxivCategories: ['physics.space-ph', 'astro-ph.IM'],
-    keywords: ['spacecraft', 'satellite', 'aerospace', 'aircraft', 'propulsion', 'orbital'],
+    keywords: [
+      'spacecraft',
+      'satellite',
+      'aerospace',
+      'aircraft',
+      'propulsion',
+      'orbital',
+      'aerodynamics',
+      'flight dynamics',
+      'space systems',
+      'avionics',
+    ],
   },
   {
     key: 'medicine',

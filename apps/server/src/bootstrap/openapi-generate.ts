@@ -5,6 +5,7 @@ import type { OpenAPIObject } from '@nestjs/swagger';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
+import { AppConfig } from '../config/app.config';
 import { AuthController } from '../core/auth/auth.controller';
 import { AuthService } from '../core/auth/auth.service';
 import { HealthController } from '../core/health/health.controller';
@@ -34,6 +35,7 @@ export const CONTRACT_CONTROLLERS: Type[] = [
   FeedbackController,
 ];
 const INJECTED: Type[] = [
+  AppConfig,
   AuthService,
   AccountService,
   PreferenceService,

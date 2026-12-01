@@ -1,4 +1,4 @@
-import { ApiProperty, ApiSchema } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -6,10 +6,18 @@ import {
   IsBoolean,
   IsEnum,
   IsIn,
+  IsInt,
+  IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
+import {
+  MAX_ARTICLE_LIMIT,
+  MIN_CUSTOM_ARTICLE_LIMIT,
+} from '../../../../common/publication/article-limits';
 import { SUPPORTED_TOPIC_KEYS } from '../../../../common/topic/topic-catalog';
 import { SUPPORTED_LANGUAGES, type ReaderLanguage } from '../reader-preference.model';
 import { KnowledgeLevel, TopicPriority } from '../topic-preference.model';
@@ -44,6 +52,20 @@ export class UpdatePreferencesInput {
   @ApiProperty()
   @IsBoolean()
   dailyEmailEnabled!: boolean;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    minimum: MIN_CUSTOM_ARTICLE_LIMIT,
+    maximum: MAX_ARTICLE_LIMIT,
+    nullable: true,
+    description:
+      'Custom maximum per issue. Null restores the default. Omission preserves the saved choice.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(MIN_CUSTOM_ARTICLE_LIMIT)
+  @Max(MAX_ARTICLE_LIMIT)
+  articleLimit?: number | null;
 
   @ApiProperty({
     type: TopicPreferenceInput,

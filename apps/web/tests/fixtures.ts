@@ -125,6 +125,9 @@ export const startingPreferences: Preferences = {
 export const localCatalog: TopicCatalog = {
   topics: [
     { key: 'artificial-intelligence', labelTr: 'Yapay zekâ' },
+    { key: 'machine-learning', labelTr: 'Makine öğrenmesi (ML)' },
+    { key: 'natural-language-processing', labelTr: 'Doğal dil işleme (NLP)' },
+    { key: 'radio-frequency', labelTr: 'Radyo frekansı (RF)' },
     { key: 'computer-architecture', labelTr: 'Bilgisayar mimarisi' },
     { key: 'quantum-physics', labelTr: 'Kuantum fiziği' },
     { key: 'aerospace', labelTr: 'Havacılık ve uzay' },
@@ -133,4 +136,5 @@ export const localCatalog: TopicCatalog = {
     { key: 'climate-science', labelTr: 'İklim bilimi' },
   ],
   languages: ['tr'],
+  articleLimits: { min: 10, max: 15, default: 8, serverMax: 15 },
 };

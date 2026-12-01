@@ -1,4 +1,5 @@
 import { ContentCoverage, PublicationStatus } from '../../../src/common/enum/research.enum';
+import { effectiveArticleLimit } from '../../../src/common/publication/article-limits';
 import { KnowledgeLevel, ReaderProfileModel, TopicPriority } from '../../../src/domain/account';
 import { EditorialService } from '../../../src/domain/publication/service/editorial.service';
 import type { ResearchPaperView } from '../../../src/domain/research';
@@ -127,6 +128,37 @@ describe('EditorialService', () => {
         excludedPaperIds: [robotics[0].paperId],
       }),
     ).toEqual(picks);
+  });
+
+  it.each([10, 15])(
+    'fills up to %i with a mix of independently chosen NetLab topics',
+    (maxArticles) => {
+      const topicKeys = [
+        'radio-frequency',
+        'aerospace',
+        'machine-learning',
+        'natural-language-processing',
+      ];
+      const reader = profile(
+        topicKeys.map((key) => [key, TopicPriority.HIGH, KnowledgeLevel.INTERMEDIATE]),
+      );
+      const records = topicKeys.flatMap((topic) =>
+        Array.from({ length: 6 }, () => paper([topic], 0.9)),
+      );
+      reader.reader.articleLimit = maxArticles;
+      const picks = editorial.select(reader, [...records, paper(['robotics'], 1)], {
+        maxArticles: effectiveArticleLimit(15, reader.reader.articleLimit),
+      });
+      expect(picks).toHaveLength(maxArticles);
+      expect(new Set(picks.map(({ topicKey }) => topicKey))).toEqual(new Set(topicKeys));
+      expect(new Set(picks.map(({ paperId }) => paperId)).size).toBe(maxArticles);
+    },
+  );
+
+  it('uses the default size for existing readers and respects a smaller installation ceiling', () => {
+    expect(effectiveArticleLimit(15)).toBe(8);
+    expect(effectiveArticleLimit(12, 15)).toBe(12);
+    expect(effectiveArticleLimit(5, null)).toBe(5);
   });
 
   it('returns nothing rather than padding when no research matches', () => {

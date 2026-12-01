@@ -1,3 +1,5 @@
+import { MAX_ARTICLE_LIMIT } from '../common/publication/article-limits';
+
 export type NodeEnv = 'development' | 'production' | 'test';
 
 export class ConfigValidationError extends Error {
@@ -139,7 +141,7 @@ export interface PublicationConfig {
    * Optional: when unset, emails carry no web link (the PDF attachment is always included).
    */
   publicBaseUrl?: string;
-  /** Upper bound of papers per edition (target 5-8; fewer when research or budget is short). */
+  /** Installation-wide ceiling for both default and reader-selected article limits. */
   maxArticlesPerIssue: number;
   /** Editorial coverage window in days (which research an edition covers), not the cadence. */
   editionCoverageDays: number;
@@ -357,7 +359,12 @@ export function loadAppConfig(env: Env = process.env): AppConfig {
     },
     {
       publicBaseUrl: read.optionalString('PUBLIC_BASE_URL')?.replace(/\/+$/, ''),
-      maxArticlesPerIssue: read.int('PUBLICATION_MAX_ARTICLES', 8, 1, 12),
+      maxArticlesPerIssue: read.int(
+        'PUBLICATION_MAX_ARTICLES',
+        MAX_ARTICLE_LIMIT,
+        1,
+        MAX_ARTICLE_LIMIT,
+      ),
       editionCoverageDays: read.int('EDITION_COVERAGE_DAYS', 7, 1, 31),
       fullPageMax: read.int('EDITION_FULL_PAGE_MAX', 3, 1, 12),
       minRelevance: read.number('EDITION_MIN_RELEVANCE', 0.3),
