@@ -222,11 +222,13 @@ test('persists article, report and independent preferences while preserving emai
     'Havacılık ve uzay',
     'Makine öğrenmesi (ML)',
     'Doğal dil işleme (NLP)',
+    'Bilgisayarlı görü',
+    'Uydu sistemleri ve uzaktan algılama',
   ]) {
     await page.getByLabel(topic, { exact: true }).check();
   }
   await page.getByLabel('Radyo frekansı (RF) önceliği').selectOption('HIGH');
-  await page.getByLabel('Sayı başına en fazla yazı').selectOption('15');
+  await expect(page.getByText(/Sayıdaki yazı adedi/)).toBeVisible();
 
   await nav.getByRole('link', { name: 'Arşiv' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -251,8 +253,11 @@ test('persists article, report and independent preferences while preserving emai
   await expect(page.getByLabel('Tıp', { exact: true })).toBeChecked();
   await expect(page.getByLabel('Radyo frekansı (RF) önceliği')).toHaveValue('HIGH');
   await expect(page.getByLabel('Doğal dil işleme (NLP)', { exact: true })).toBeChecked();
-  await expect(page.getByLabel('Sayı başına en fazla yazı')).toHaveValue('15');
-  expect(preferences.get(alice.id)?.reader.articleLimit).toBe(15);
+  await expect(
+    page.getByLabel('Uydu sistemleri ve uzaktan algılama', { exact: true }),
+  ).toBeChecked();
+  await expect(page.getByLabel('Sinyal işleme', { exact: true })).not.toBeChecked();
+  await expect(page.getByLabel('Sayı başına en fazla yazı')).toHaveCount(0);
 });
 
 test('recovers from session, archive and PDF errors and downloads stored bytes', async ({

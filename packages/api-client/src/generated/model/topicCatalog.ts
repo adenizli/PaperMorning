@@ -5,12 +5,10 @@
  * Personal science newspaper. Browsers authenticate with the HttpOnly session cookie set by login (same-origin requests; state-changing requests must be same-origin). The desktop client sends `X-PaperMorning-Client: desktop` at login and then `Authorization: Bearer`. Issue contents are frozen snapshots (schema versions 1-4) shared with the PDF.
  * OpenAPI spec version: 1.0.0
  */
-import type { EditionArticleLimits } from './editionArticleLimits';
 import type { ReaderLanguage } from './readerLanguage';
 import type { TopicCatalogEntry } from './topicCatalogEntry';
 
 export interface TopicCatalog {
   topics: TopicCatalogEntry[];
   languages: ReaderLanguage[];
-  articleLimits: EditionArticleLimits;
 }

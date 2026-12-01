@@ -17,15 +17,8 @@ export interface UpdatePreferencesRequest {
   timezone: string;
   dailyEmailEnabled: boolean;
   /**
-     * Custom maximum per issue. Null restores the default. Omission preserves the saved choice.
-     * @minimum 10
-     * @maximum 15
-     * @nullable
-     */
-  articleLimit?: number | null;
-  /**
      * Full replacement of the reader's topics.
-     * @maxItems 10
+     * @maxItems 16
      */
   topics: TopicPreferenceRequest[];
 }

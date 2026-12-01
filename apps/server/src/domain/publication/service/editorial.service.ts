@@ -200,8 +200,7 @@ export class EditorialService {
     // Each paper is assigned once, to the reader's highest-priority topic it was accepted for.
     const queues = new Map<string, Scored[]>(topics.map((t) => [t.topicKey, []]));
     const assigned = new Set<string>();
-    let considered = 0;
-    let belowFloor = 0;
+    const belowFloor = new Set<string>();
     for (const topic of topics) {
       const matching = candidates
         .filter((c) => c.topicKeys.includes(topic.topicKey) && !excluded.has(c.paperId))
@@ -215,13 +214,13 @@ export class EditorialService {
       for (const scored of matching) {
         const title = titleKey(scored.paper.title);
         if (assigned.has(scored.paper.paperId) || usedTitles.has(title)) continue;
-        assigned.add(scored.paper.paperId);
-        usedTitles.add(title); // the best-ranked copy of a work wins
-        considered++;
         if (scored.scores.relevance < minRelevance || scored.scores.total < minScore) {
-          belowFloor++;
+          belowFloor.add(title);
           continue;
         }
+        assigned.add(scored.paper.paperId);
+        usedTitles.add(title); // the best-ranked eligible copy of a work wins
+        belowFloor.delete(title);
         queues.get(topic.topicKey)!.push(scored);
       }
     }
@@ -250,7 +249,11 @@ export class EditorialService {
       }
     }
 
-    return { selection: this.layout(picks, options.fullPageMax ?? 3), considered, belowFloor };
+    return {
+      selection: this.layout(picks, options.fullPageMax ?? 3),
+      considered: assigned.size + belowFloor.size,
+      belowFloor: belowFloor.size,
+    };
   }
 
   /** Back-compatible entrypoint: the selection only. */

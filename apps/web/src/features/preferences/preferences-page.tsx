@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Check, Save } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { Controller, useFieldArray, useForm } from 'react-hook-form';
+import { useFieldArray, useForm } from 'react-hook-form';
 import { useBeforeUnload, useBlocker, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -37,13 +37,7 @@ function toInput(preferences: Preferences): UpdatePreferencesRequest {
     priority,
     knowledgeLevel,
   }));
-  return {
-    language,
-    timezone,
-    dailyEmailEnabled,
-    articleLimit: preferences.reader.articleLimit ?? null,
-    topics,
-  };
+  return { language, timezone, dailyEmailEnabled, topics };
 }
 
 function UnsavedDialog({ blocker }: { blocker: ReturnType<typeof useBlocker> }) {
@@ -93,11 +87,7 @@ function PreferencesForm({
 }) {
   const cache = useQueryClient();
   const mutation = useReplacePreferences();
-  const { topics, languages, articleLimits } = catalog;
-  const selectableLimits = Array.from(
-    { length: articleLimits.max - articleLimits.min + 1 },
-    (_, index) => articleLimits.min + index,
-  );
+  const { topics, languages } = catalog;
   const supported = new Set<string>(topics.map(({ key }) => key));
   const schema = z.object({
     language: z.custom<UpdatePreferencesRequest['language']>(
@@ -109,13 +99,6 @@ function PreferencesForm({
       .trim()
       .refine(validTimezone, 'Geçerli bir saat dilimi girin (ör. Europe/Istanbul veya UTC).'),
     dailyEmailEnabled: z.boolean(),
-    articleLimit: z
-      .number()
-      .int()
-      .min(articleLimits.min)
-      .max(articleLimits.max)
-      .nullable()
-      .optional(),
     topics: z
       .array(
         z.object({
@@ -178,6 +161,7 @@ function PreferencesForm({
           <p className="preferences-help" id="topic-explanation">
             <strong>Öncelik</strong>, konunun sayıda ne kadar yer alacağını belirler.{' '}
             <strong>Bilgi düzeyi</strong>, yazının hangi ayrıntı düzeyinde anlatılacağını belirler.
+            Sayıdaki yazı adedi, seçtiğiniz alanlardaki yayına uygun araştırmalara göre belirlenir.
           </p>
           <div className="topic-grid">
             {topics.map((topic) => {
@@ -241,47 +225,6 @@ function PreferencesForm({
               Konu seçimlerini kontrol edin.
             </p>
           )}
-        </section>
-        <section aria-labelledby="edition-size-title">
-          <SectionTitle id="edition-size-title">Sayı boyutu</SectionTitle>
-          <div className="locale-grid">
-            <div className="field">
-              <label htmlFor="article-limit">Sayı başına en fazla yazı</label>
-              <Controller
-                control={control}
-                name="articleLimit"
-                render={({ field }) => (
-                  <select
-                    {...field}
-                    id="article-limit"
-                    value={field.value ?? ''}
-                    disabled={isSubmitting}
-                    aria-describedby="article-limit-help"
-                    aria-invalid={Boolean(errors.articleLimit)}
-                    onChange={(event) =>
-                      field.onChange(event.target.value === '' ? null : Number(event.target.value))
-                    }
-                  >
-                    <option value="">Varsayılan ({articleLimits.default} yazı)</option>
-                    {selectableLimits.map((limit) => (
-                      <option value={limit} key={limit}>
-                        {limit} yazı
-                      </option>
-                    ))}
-                  </select>
-                )}
-              />
-              {errors.articleLimit && (
-                <p className="inline-error" role="alert">
-                  Geçerli bir yazı sınırı seçin.
-                </p>
-              )}
-              <p className="metadata" id="article-limit-help">
-                Bu kurulum en fazla {articleLimits.serverMax} yazı hazırlayabilir. Uygun araştırma
-                sayısı ve yayın bütçesi daha kısa bir sayıyla sonuçlanabilir.
-              </p>
-            </div>
-          </div>
         </section>
         <section aria-labelledby="language-title">
           <SectionTitle id="language-title">Dil ve saat dilimi</SectionTitle>

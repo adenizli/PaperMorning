@@ -1,5 +1,4 @@
 import { ContentCoverage, PublicationStatus } from '../../../src/common/enum/research.enum';
-import { effectiveArticleLimit } from '../../../src/common/publication/article-limits';
 import { KnowledgeLevel, ReaderProfileModel, TopicPriority } from '../../../src/domain/account';
 import { EditorialService } from '../../../src/domain/publication/service/editorial.service';
 import type { ResearchPaperView } from '../../../src/domain/research';
@@ -130,36 +129,40 @@ describe('EditorialService', () => {
     ).toEqual(picks);
   });
 
-  it.each([10, 15])(
-    'fills up to %i with a mix of independently chosen NetLab topics',
-    (maxArticles) => {
+  it.each([0, 2, 12, 15, 20])(
+    'automatically sizes the edition when %i new papers pass the editorial floor',
+    (eligibleCount) => {
       const topicKeys = [
         'radio-frequency',
-        'aerospace',
-        'machine-learning',
-        'natural-language-processing',
+        'computer-vision',
+        'control-systems',
+        'satellite-remote-sensing',
       ];
       const reader = profile(
         topicKeys.map((key) => [key, TopicPriority.HIGH, KnowledgeLevel.INTERMEDIATE]),
       );
-      const records = topicKeys.flatMap((topic) =>
-        Array.from({ length: 6 }, () => paper([topic], 0.9)),
+      const eligible = Array.from({ length: eligibleCount }, (_, index) =>
+        paper([topicKeys[index % topicKeys.length]], 0.9),
       );
-      reader.reader.articleLimit = maxArticles;
-      const picks = editorial.select(reader, [...records, paper(['robotics'], 1)], {
-        maxArticles: effectiveArticleLimit(15, reader.reader.articleLimit),
+      const weak = paper(['radio-frequency'], 0.1);
+      const unselected = paper(['robotics'], 1);
+      const published = paper(['radio-frequency'], 1);
+      const plan = editorial.plan(reader, [...eligible, weak, unselected, published], {
+        maxArticles: 15,
+        minRelevance: 0.3,
+        minScore: 0.4,
+        excludedPaperIds: [published.paperId],
       });
-      expect(picks).toHaveLength(maxArticles);
-      expect(new Set(picks.map(({ topicKey }) => topicKey))).toEqual(new Set(topicKeys));
-      expect(new Set(picks.map(({ paperId }) => paperId)).size).toBe(maxArticles);
+      expect(plan.selection).toHaveLength(Math.min(eligibleCount, 15));
+      expect(plan.considered).toBe(eligibleCount + 1);
+      expect(plan.belowFloor).toBe(1);
+      const ids = new Set(eligible.map(({ paperId }) => paperId));
+      expect(plan.selection.every(({ paperId }) => ids.has(paperId))).toBe(true);
+      expect(new Set(plan.selection.map(({ topicKey }) => topicKey))).toEqual(
+        new Set(topicKeys.slice(0, eligibleCount)),
+      );
     },
   );
-
-  it('uses the default size for existing readers and respects a smaller installation ceiling', () => {
-    expect(effectiveArticleLimit(15)).toBe(8);
-    expect(effectiveArticleLimit(12, 15)).toBe(12);
-    expect(effectiveArticleLimit(5, null)).toBe(5);
-  });
 
   it('returns nothing rather than padding when no research matches', () => {
     expect(
@@ -190,6 +193,20 @@ describe('EditorialService', () => {
         .select(reader, [preprint, journal, other], { maxArticles: 3 })
         .map((s) => s.paperId);
       expect(picked).toEqual([journal.paperId, other.paperId]); // the better-ranked copy wins
+    });
+
+    it('keeps an eligible version even if an earlier topic has a weak copy', () => {
+      const title = 'Energy-efficient inference on embedded systems';
+      const weak = { ...paper(['machine-learning'], 0.2), title };
+      const eligible = { ...paper(['embedded-edge-computing'], 0.9), title };
+      const reader = profile([
+        ['machine-learning', TopicPriority.HIGH, KnowledgeLevel.INTERMEDIATE],
+        ['embedded-edge-computing', TopicPriority.MEDIUM, KnowledgeLevel.INTERMEDIATE],
+      ]);
+      const plan = editorial.plan(reader, [weak, eligible], { maxArticles: 15, minRelevance: 0.3 });
+      expect(plan.selection.map(({ paperId }) => paperId)).toEqual([eligible.paperId]);
+      expect(plan.considered).toBe(1);
+      expect(plan.belowFloor).toBe(0);
     });
 
     it('skips a work already published to the reader under another paper id', () => {

@@ -31,15 +31,13 @@ komutunu kullanın. Bu değer tarayıcı paketine girmez. `npm run web:build`,
 
 ## Araştırma konuları ve sayı boyutu
 
-Okurlar Tercihler sayfasında RF, Havacılık ve Uzay, Makine Öğrenmesi ve NLP'yi
-ayrı ayrı seçebilir. Her konu için öncelik ve bilgi düzeyi belirlenir. Sayı boyutu
-varsayılan sekiz yazıdır. Okur 10–15 arasında bir üst sınır seçebilir. Uygun
-araştırma sayısı ve bütçe gerçek yazı sayısını belirler.
+Okurlar Tercihler sayfasında araştırma konularını ayrı ayrı seçip her konunun
+önceliğini ve bilgi düzeyini belirler. Sayıdaki yazı adedi otomatik belirlenir.
+Editör, seçili konulardaki yeni araştırmaları yayın ölçütlerine göre değerlendirir
+ve öngörülen maliyeti mevcut bütçeye sığdırır. Yayımlanmış sayılar arşivde korunur.
 
-`PUBLICATION_MAX_ARTICLES` kurulum tavanıdır ve 1–15 arası değer alır. Bu değeri
-önceki bir kurulumda sekiz olarak sabitlediyseniz, okurların 15'e kadar
-çıkabilmesi için onaylı kurulumda değeri 15 yapın. Kaydedilmiş tercihler yeni
-sayı planlarına uygulanır.
+`PUBLICATION_MAX_ARTICLES` kurulum tavanıdır ve 1–15 arası değer alır.
+Varsayılan tavan 15'tir.
 
 ## Oturum ve CSRF
 

@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import { LeaseHeartbeat } from '../../../common/persistence/lease-heartbeat';
-import { effectiveArticleLimit } from '../../../common/publication/article-limits';
 import { AppConfig } from '../../../config/app.config';
 import {
   KnowledgeLevel,
@@ -1214,10 +1213,7 @@ export class PublicationService {
         publishedUntil: issueDate,
       });
       const plan = this.editorial.plan(profile, candidates, {
-        maxArticles: effectiveArticleLimit(
-          publication.maxArticlesPerIssue,
-          profile.reader.articleLimit,
-        ),
+        maxArticles: publication.maxArticlesPerIssue,
         fullPageMax: publication.fullPageMax,
         minRelevance: publication.minRelevance,
         minScore: publication.minEditorialScore,
