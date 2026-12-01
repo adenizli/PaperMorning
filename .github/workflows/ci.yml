@@ -71,7 +71,7 @@ jobs:
             echo "playwright not installed on this branch; skipping"
           fi
 
-      - name: Typecheck
+      - name: Typecheck (server, API client, web)
         run: npm run typecheck
 
       - name: Lint
@@ -80,11 +80,17 @@ jobs:
       - name: Prettier
         run: npm run format:check
 
-      - name: Build
+      - name: Build (server, web)
         run: npm run build
 
       - name: OpenAPI contract is current (contracts/openapi.json; no database, no credentials)
         run: npm run openapi:check
+
+      - name: API client is generated from the current contract (packages/api-client; Orval)
+        run: npm run api-client:check
+
+      - name: Workspace dependency direction (server -> contract -> api-client -> web)
+        run: npm run check:boundaries
 
       - name: Unit tests
         run: npm run test:unit

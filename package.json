@@ -10,7 +10,7 @@
     "apps/web"
   ],
   "scripts": {
-    "build": "npm run build -w @papermorning/server",
+    "build": "npm run build -w @papermorning/server && npm run build -w @papermorning/web",
     "start": "npm run start -w @papermorning/server",
     "start:dev": "npm run start:dev -w @papermorning/server",
     "typecheck": "npm run typecheck --workspaces --if-present",
@@ -25,13 +25,18 @@
     "migration:generate": "npm run migration:generate -w @papermorning/server --",
     "cli": "npm run cli -w @papermorning/server --",
     "openapi:generate": "npm run openapi:generate -w @papermorning/server",
-    "openapi:check": "npm run openapi:check -w @papermorning/server"
+    "openapi:check": "npm run openapi:check -w @papermorning/server",
+    "api-client:generate": "npm run generate -w @papermorning/api-client",
+    "api-client:check": "npm run check -w @papermorning/api-client",
+    "web:dev": "npm run dev -w @papermorning/web",
+    "web:build": "npm run build -w @papermorning/web",
+    "check:boundaries": "node scripts/check-workspace-boundaries.mjs"
   },
   "devDependencies": {
     "prettier": "^3.10.1"
   },
   "engines": {
-    "node": ">=22",
+    "node": ">=22.18",
     "npm": ">=10"
   }
 }

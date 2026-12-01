@@ -84,6 +84,19 @@ npm start                         # http://localhost:3000/api/health
 - **Uyum testleri:** testler sözleşmenin geçerliliğini, eksiksizliğini, sır içermediğini ve v1–v4 sayı anlık görüntüleriyle uyumunu doğrular. Çalışan uygulamanın her uç noktasının yanıtları da sözleşmeyle katı biçimde karşılaştırılır.
 - **Kimlik doğrulama:** tarayıcıda HttpOnly oturum çerezi (`pm_session`), masaüstünde `Authorization: Bearer`.
 
+### API istemcisi ve web (npm workspaces)
+
+| Komut | Açıklama |
+|---|---|
+| `npm run api-client:generate` | `contracts/openapi.json`'dan `packages/api-client/src/generated` üretir (Orval 8.47.0, sabitlenmiş; Node ≥ 22.18) |
+| `npm run api-client:check` | Üretilmiş istemci sözleşmeyle uyuşmuyorsa hata verir (CI) |
+| `npm run web:dev` | Vite geliştirme sunucusu; `/api` yerel sunucuya (`PAPERMORNING_API`, varsayılan `http://127.0.0.1:3000`) yönlendirilir |
+| `npm run web:build` | `apps/web/dist` statik derlemesi |
+| `npm run check:boundaries` | Bağımlılık yönü: sunucu → sözleşme → API istemcisi → web |
+
+- **Sözleşme değişikliği:** sunucu DTO'su değişince `npm run openapi:generate && npm run api-client:generate` çalıştırılır ve üç değişiklik (DTO, sözleşme, istemci) aynı PR'da commit edilir.
+- **Üretilmiş dosyalar:** `packages/api-client/src/generated` elle düzenlenmez. Elle yazılan tek dosya `packages/api-client/src/http.ts` istek fonksiyonudur: aynı köken, oturum çerezi, hata durumunda `ApiError`.
+
 ### Docker ile tek komutla (sunucu + PostgreSQL)
 
 ```bash
