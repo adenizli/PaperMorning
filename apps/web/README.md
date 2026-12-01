@@ -4,6 +4,21 @@
 `contracts/openapi.json` dosyasından üretilen `@papermorning/api-client` üzerinden ulaşır.
 Yayımlanmış web sayısı ve indirilen PDF aynı dondurulmuş içeriği kullanır.
 
+## Mac’te Geveze ile önizleme
+
+Depo kökünde `./start.sh` çalıştırın ve `http://localhost:4179` adresini açın.
+Varsayılan SSH hedefi `deploy@geveze` takma adıdır. Başka bir SSH hedefi için
+`./start.sh kullanıcı@sunucu` kullanın. Betik, Geveze’deki 3187 numaralı
+PaperMorning API portunu Mac’te yalnızca loopback üzerindeki 43187 portuna
+yönlendirir. Varsayılan hedefle uygun bir tünel zaten açıksa onu kullanır.
+
+Başka terminalde açık bir tünelle yalnız web arayüzünü başlatmak için
+`./apps/web/start.sh` kullanın. Web portu doluysa
+`PAPERMORNING_WEB_PORT=4180 ./start.sh` ile başka port seçin. Gerekirse
+`PAPERMORNING_TUNNEL_PORT` ve `PAPERMORNING_REMOTE_PORT` değerlerini belirtin.
+Başka bir SSH hedefi için mevcut tünel portu doluysa yeni bir yerel port seçin.
+Ctrl+C, web önizlemesini ve betiğin bu çalıştırmada açtığı tüneli kapatır.
+
 ## Yerel geliştirme
 
 Depo kökünde Node 22.18+ ve npm 10+ kullanın. Sunucuya ait mevcut yerel ayarları
