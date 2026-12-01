@@ -6,7 +6,12 @@ import { fingerprint, sha256Hex } from '../../../common/text/fingerprint';
 import { safeHttpUrl } from '../../../common/text/escape-html';
 import { findTopic } from '../../../common/topic/topic-catalog';
 import { FILE_STORAGE, FileStorage } from '../../../service/file-storage/file-storage';
-import { PDF_RENDERER, PdfRenderError, PdfRenderer } from '../../../service/pdf/pdf-renderer';
+import {
+  PDF_RENDERER,
+  PdfRenderError,
+  PdfRenderer,
+  PrintLayoutReport,
+} from '../../../service/pdf/pdf-renderer';
 import type { ResearchPaperView } from '../../research';
 import { shiftDate } from '../../../common/time/calendar-date';
 import {
@@ -227,6 +232,18 @@ export class IssueService {
       content: params.content,
       contentHash: fingerprint(params.content),
     });
+    return this.finishFrozen(issue, options);
+  }
+
+  /**
+   * Renders, stores, verifies and marks READY an existing FROZEN issue from its frozen snapshot
+   * (never a new candidate): the second half of publish(), also used by the audited render-only
+   * recovery. A READY issue is returned unchanged.
+   */
+  async finishFrozen(
+    issue: IssueModel,
+    options: { waitMs?: number; pollMs?: number } = {},
+  ): Promise<IssueModel> {
     if (issue.status === IssueStatus.READY) return issue;
 
     const renderToken = await this.issues.claimRender(issue.id, this.renderLeaseSeconds());
@@ -241,6 +258,40 @@ export class IssueService {
       await this.issues.releaseRender(issue.id, renderToken);
       throw error;
     }
+  }
+
+  /**
+   * Render preflight of a frozen snapshot with the current template: the real renderer, nothing
+   * stored, no claim, no state change. Throws PDF_RENDER_FAILED like a real render would.
+   */
+  async preflightRender(issue: IssueModel): Promise<{
+    pages: number | null;
+    bytes: number;
+    layout: PrintLayoutReport | null;
+    durationMs: number;
+  }> {
+    const started = Date.now();
+    try {
+      if (this.pdfRenderer.renderWithLayout) {
+        const { pdf, layout } = await this.pdfRenderer.renderWithLayout(issue.content);
+        assertPdf(pdf);
+        return { pages: layout.pages, bytes: pdf.length, layout, durationMs: Date.now() - started };
+      }
+      const pdf = await this.pdfRenderer.render(issue.content);
+      assertPdf(pdf);
+      return { pages: null, bytes: pdf.length, layout: null, durationMs: Date.now() - started };
+    } catch (error) {
+      throw new PublicationError(
+        'PDF_RENDER_FAILED',
+        (error as Error).message,
+        !(error instanceof PdfRenderError) || error.retryable,
+      );
+    }
+  }
+
+  /** Someone holds an unexpired render claim on this issue. */
+  hasActiveRenderLease(issueId: string): Promise<boolean> {
+    return this.issues.hasActiveRenderLease(issueId);
   }
 
   /**

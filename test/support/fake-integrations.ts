@@ -19,11 +19,15 @@ const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 export class FakePdfRenderer implements PdfRenderer {
   readonly rendered: IssueContentModel[] = [];
   failNext = 0;
+  /** Scripted outcomes of the next renders, in order: an Error fails that render, null succeeds. */
+  outcomes: (Error | null)[] = [];
   /** Extra padding bytes, to produce authentic but large PDFs. */
   padBytes = 0;
 
   render(content: IssueContentModel): Promise<Buffer> {
     this.rendered.push(structuredClone(content));
+    const scripted = this.outcomes.shift();
+    if (scripted) return Promise.reject(scripted);
     if (this.failNext > 0) {
       this.failNext--;
       return Promise.reject(new Error('simulated renderer crash'));

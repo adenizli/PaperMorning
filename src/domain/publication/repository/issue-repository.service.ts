@@ -99,6 +99,16 @@ export class IssueRepositoryService {
     return toModel(await this.repo.findOneByOrFail({ id }));
   }
 
+  /** Someone holds an unexpired render claim on this issue (read-only). */
+  async hasActiveRenderLease(id: string): Promise<boolean> {
+    const [row]: { active: boolean }[] = await this.repo.query(
+      `SELECT (render_token IS NOT NULL AND render_lease_expires_at > now()) AS active
+         FROM issue WHERE id = $1`,
+      [id],
+    );
+    return row?.active === true;
+  }
+
   /** Gives up render ownership after a failure so a retry need not wait for the lease. */
   async releaseRender(id: string, renderToken: string): Promise<void> {
     await this.repo

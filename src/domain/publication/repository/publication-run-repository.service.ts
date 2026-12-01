@@ -151,6 +151,48 @@ export class PublicationRunRepositoryService {
     return this.claimedRow(id, result);
   }
 
+  /**
+   * Single-statement claim of a run whose PDF failed to render, for a render-only recovery: only
+   * from exactly the planned state (FAILED at RENDERING with PDF_RENDER_FAILED, the same attempt
+   * count and the same number of earlier render recoveries, fewer than `maxRecoveries`). Appends
+   * the audit (earlier audits are kept), adds one attempt (never resets), fresh fencing token.
+   */
+  async claimRenderRecovery(
+    id: string,
+    expected: { attemptCount: number; recoveries: number },
+    maxRecoveries: number,
+    leaseSeconds: number,
+    audit: Record<string, unknown>,
+  ): Promise<PublicationRunClaim | null> {
+    const result: unknown = await this.repo.query(
+      `UPDATE publication_run
+          SET status = 'RUNNING',
+              attempt_count = attempt_count + 1,
+              lease_expires_at = now() + make_interval(secs => $5),
+              claim_token = gen_random_uuid(),
+              checkpoint = jsonb_set(
+                coalesce(checkpoint, '{}'::jsonb),
+                '{renderRecoveries}',
+                coalesce(checkpoint -> 'renderRecoveries', '[]'::jsonb) || jsonb_build_array($6::jsonb)),
+              updated_at = now()
+        WHERE id = $1 AND status = 'FAILED' AND stage = 'RENDERING'
+          AND error_kind = 'PDF_RENDER_FAILED'
+          AND attempt_count = $2
+          AND jsonb_array_length(coalesce(checkpoint -> 'renderRecoveries', '[]'::jsonb)) = $3
+          AND $3 < $4
+        RETURNING claim_token`,
+      [
+        id,
+        expected.attemptCount,
+        expected.recoveries,
+        maxRecoveries,
+        leaseSeconds,
+        JSON.stringify(audit),
+      ],
+    );
+    return this.claimedRow(id, result);
+  }
+
   /** UPDATE ... RETURNING through the PostgreSQL driver yields [rows, affectedCount]. */
   private async claimedRow(id: string, result: unknown): Promise<PublicationRunClaim | null> {
     const rows = (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result) as {

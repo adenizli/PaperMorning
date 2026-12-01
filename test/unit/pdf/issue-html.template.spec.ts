@@ -59,7 +59,7 @@ describe('renderIssueHtml', () => {
     expect(html).toContain('Bu sayıda yeterli kanıt yok.');
   });
 
-  describe('issue-print-v5 adaptive layout', () => {
+  describe('issue-print-v6 adaptive layout', () => {
     const single = () => {
       const content = issueContentFixture();
       content.articles = [content.articles[0]];

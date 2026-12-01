@@ -498,7 +498,7 @@ git switch --detach "$RELEASE_SHA"
 ' >/dev/null
 "${DC[@]}" build server
 "${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js pdf:smoke |
-  jq -e '.outcome == "OK" and .template == "issue-print-v5"'
+  jq -e '.outcome == "OK" and .template == "issue-print-v6"'
 
 BACKUP=$(mktemp -d /home/deploy/papermorning-rc.XXXXXX)
 printf '%s\n' "$PREVIOUS_SHA" > "$BACKUP/previous-sha"
@@ -832,3 +832,95 @@ jq '{outcome, reason, issueId, attempts, outlookResume, omitted}' resume-outlook
 ```
 
 Not: Bir taslak onarılabilir durumdaysa ve deneme hakkı kalmışsa, `outlook:repair --execute` yeni üretim yapmadan yalnızca tek bir onarım çağrısı yapar. Deneme hakkı bittiyse ve saklı taslak güncel doğrulayıcıdan geçiyorsa, aynı komut çağrısız tamamlar (`REVALIDATE`). Geri alma: önceki SHA'ya dönmek yeterlidir. `outlook_draft` tablosunu eski kod okumaz.
+
+## 28. PDF dizgisi issue-print-v6 ve yalnızca dizgi kurtarma (`publication:resume-render`)
+
+2026-11-29 sayısı (sayı 3, issue `cb672965-636e-42b8-8aba-0ec01ccf3a9c`) FROZEN durumda kaldı. Çalıştırma RENDERING aşamasında `PDF_RENDER_FAILED` ile durdu: "Content cannot fit its print slot: a2" (kalıcı, 2/5 deneme).
+
+**Kök neden** (gerçek Chromium, üretim anlık görüntüsü; v5 dilimleri %76'ya kadar küçültülür):
+
+| Dilim | Kullanılabilir | v5 kaynak kartı | v5 sonuç | v6 kaynak kartı | v6 sonuç |
+|---|---|---|---|---|---|
+| a1 (tam sayfa) | 259,9 mm | 44,7 mm | %80'de sığdı | 24,4 mm | %84'te sığdı |
+| a2 (tam sayfa) | 259,9 mm | **182,1 mm** (başlık tek başına 157,7 mm) | %76'da 287,7 mm, **sığmadı** | 36,8 mm | %86'da sığdı |
+| a3 (yarım sayfa) | 129,0 mm | 53,7 mm | %76'da 139,5 mm, **sığmadı** | 33,4 mm | %76'da 121 mm, sığdı |
+| a4 (yarım sayfa) | 125,7 mm | 44,7 mm | %78'de sığdı | 24,4 mm | %84'te sığdı |
+
+- **a2:** kaynağın "başlık" alanı 4.733 karakterlik bir özetti. Başlık 120 karaktere kısaltıldığında a2 sığıyor, yani asıl neden budur.
+- **a3:** ayrıca kendi başına taşıyordu. Yedi "İncelenen bölümler" girdisi ve tam URL'leri ayrı satırlarda gösteren üç bağlantı vardı. v5 ilk sığmayan dilimde durduğu için bu ikinci taşma görünmedi; yalnızca başlığı düzeltmek yetmezdi.
+
+**issue-print-v6:**
+- **Kaynak üstverisi sınırları:** başlık 240 karakter, her yazar 60, ilk 6 yazar ("ve N yazar daha"), yayın yeri 100, bağlantı etiketi 60, görünen URL 72 (ortadan kısaltılır), en fazla 4 incelenen bölüm ("ve N bölüm daha"). Sınırlar Unicode grafem güvenlidir ve kelime sınırında keser. Kısaltma görünür biçimde işaretlenir. Bağlantılar tam URL'yi hedefler ve bağlantılar tek satırda akar. Dondurulmuş anlık görüntü ve API tam kaydı tutar. Makale metni, bulgular, sınırlar ve Ufuk Raporu kısaltılmaz.
+- **Deterministik geri dönüş:** okunabilir alt sınır %76'dır (v5 ile aynı, düşürülmedi). Bu sınırda da sığmayan:
+  - yarım sayfa kendi sayfasına alınır; eşi tek başına yarım sayfada kalır;
+  - tam sayfa veya kapak sonraki sayfalara tam boyutta devam eder.
+  
+  Her karardan sonra belge yeniden ölçülür. Kırpma, `overflow: hidden` ya da metin atma yoktur; okuma sırası, başlıklar, kaynak bağlantıları ve sayfa numaraları korunur.
+- **Üretim anlık görüntüsü v6 ile 7 sayfa:** kapak, a1, a2, a3+a4, Ufuk Raporu 3 sayfa. Geri dönüş gerekmedi.
+- **Yayımlanmış sayılar:** saklı PDF'ler yeniden dizilmez; hash'leri değişmez.
+
+**`publication:resume-render`:**
+- **Kapsam:** yalnızca mevcut FROZEN anlık görüntüyü dizer, saklar, doğrular ve READY yapar. Araştırma, yazı, kanıt veya Ufuk Raporu hattı çalışmaz; Claude çağrısı yoktur.
+- **Kuru çalıştırma (varsayılan):** gerçek bir ön dizgi yapar ve hiçbir şey yazmaz.
+- **Koşullar:** FROZEN sayı; RENDERING'de `PDF_RENDER_FAILED` ile FAILED çalıştırma; etkin çalıştırma veya dizgi kirası yok; en fazla 2 kurtarma; başarılı ön dizgi.
+- **Yürütme:** tek bir koruma belirteçli talep, bir deneme ekler (sıfırlamaz) ve denetim kaydını ekler (öncekiler ve kurtarılan hata korunur).
+- **Değişmeyenler:** sayı kimliği, içerik hash'i, sayı numarası, varyantlar, çıkarılan makale kaydı ve Ufuk Raporu.
+- **Hazır sayı:** READY sayıda sonuç idempotenttir ve hiçbir şey değişmez.
+
+Onay ve birleştirme sonrası Geveze (bu sürümde şema migration'ı yok; zamanlayıcı ve SMTP kapalı kalır):
+
+```bash
+ssh deploy@geveze
+cd /home/deploy/dev-asd/papermorning
+bash
+set -euo pipefail
+umask 077
+DC=(docker compose -p papermorning -f docker-compose.yml -f docker-compose.geveze.yml)
+PREVIOUS_SHA=$(git rev-parse HEAD)
+git diff --quiet && git diff --cached --quiet
+read -r -p 'Onaylı main SHA: ' RELEASE_SHA
+[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+git fetch origin main
+git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+git switch --detach "$RELEASE_SHA"
+"${DC[@]}" config --format json | jq -e '.services.server.environment |
+  .SCHEDULER_ENABLED == "false" and .MAIL_ENABLED == "false"' >/dev/null
+"${DC[@]}" build server
+"${DC[@]}" run --rm --no-deps -T server node dist/bootstrap/cli.js pdf:smoke |
+  jq -e '.outcome == "OK" and .template == "issue-print-v6"'
+
+BACKUP=$(mktemp -d /home/deploy/papermorning-render.XXXXXX)
+printf '%s\n' "$PREVIOUS_SHA" > "$BACKUP/previous-sha"
+READY_SQL="SELECT id, issue_date, content_hash, pdf_storage_key, pdf_sha256, pdf_size_bytes, published_at FROM issue WHERE status = 'READY' ORDER BY id"
+"${DC[@]}" exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' _ "$READY_SQL" > "$BACKUP/ready-before.txt"
+"${DC[@]}" stop server
+"${DC[@]}" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$BACKUP/database.dump"
+"${DC[@]}" up -d --no-deps server
+curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:3187/api/health
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js system:check | jq '{scheduler, mail, pdf}'
+
+# 1. Görsel QA (salt okunur): dondurulmuş sayının v6 önizlemesi; hiçbir şey yazılmaz
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js issue:preview \
+  --issue cb672965-636e-42b8-8aba-0ec01ccf3a9c --out - > "$BACKUP/issue-3-preview-v6.pdf"
+
+# 2. Kuru çalıştırma: ön dizgi, uygunluk, 0 çağrı
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-render --user adenizli --date 2026-11-29 \
+  | tee "$BACKUP/resume-render-plan.json" \
+  | jq '{outcome, recoverable, refusals, issue, templateVersion, run, preflight: (.preflight | {outcome, pages, promoted, flowing, error}), articleCalls, outlookCalls, llmCalls}'
+# Beklenen: outcome=OK, recoverable=true, issue.status=FROZEN, issue.issueNumber=3,
+# templateVersion=issue-print-v6, preflight.outcome=OK (pages=7), articleCalls=outlookCalls=llmCalls=0
+
+# 3. Tek denetimli yürütme (onaydan sonra)
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:resume-render --user adenizli --date 2026-11-29 \
+  --execute --reason "2026-11-29: issue-print-v6 render-only recovery" > "$BACKUP/resume-render.json"; echo "exit=$?"
+jq '{outcome, reason, issueId, issueStatus, contentHash, pdfSha256, attempts, renderRecoveries, llmCalls}' "$BACKUP/resume-render.json"
+# Beklenen: outcome=READY, issueId=cb672965-…, contentHash = 2. adımdaki issue.contentHash, attempts=3
+
+# Doğrulama (salt okunur): eski READY sayılar değişmedi; yeni sayının PDF'i doğrulanmış
+"${DC[@]}" exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' _ "$READY_SQL" > "$BACKUP/ready-after.txt"
+diff <(grep -v cb672965-636e-42b8-8aba-0ec01ccf3a9c "$BACKUP/ready-after.txt") "$BACKUP/ready-before.txt"
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js publication:status --user adenizli --date 2026-11-29 | jq
+"${DC[@]}" exec -T server node dist/bootstrap/cli.js llm:usage | jq '.usage'
+```
+
+Geri alma: önceki SHA'ya dönmek yeterlidir; şema değişmedi. READY olmuş bir sayı ve PDF'i geri alınmaz ve değişmez. Kurtarma başarısız olursa sayı FROZEN kalır ve hata ile denetim kaydı çalıştırmada görünür. İkinci bir kurtarma yalnızca yeni bir kuru çalıştırma ile mümkündür (en fazla 2).

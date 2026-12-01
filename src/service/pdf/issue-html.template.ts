@@ -4,6 +4,7 @@ import type {
   IssueArticle,
   IssueContentModel,
 } from '../../domain/publication/model/issue-content.model';
+import { presentSource } from './source-presentation';
 import type {
   DirectionKind,
   EvidenceStrength,
@@ -12,12 +13,30 @@ import type {
   OutlookReportModel,
 } from '../../domain/publication/model/outlook-report.model';
 
-/** The approved editorial design, with physical A4 slots for formatted editions. */
-export const ISSUE_TEMPLATE_VERSION = 'issue-print-v5';
+/**
+ * The approved editorial design, with physical A4 slots for formatted editions.
+ * issue-print-v6: source metadata has print limits (source-presentation.ts); a slot that cannot
+ * fit at the readable floor is not an error any more: an overflowing half page is promoted to its
+ * own page, and a full page (or the cover) continues onto further pages (see PrintLayout).
+ */
+export const ISSUE_TEMPLATE_VERSION = 'issue-print-v6';
+
+/**
+ * Deterministic fallbacks decided by the renderer from measurements (keys: article keys or
+ * 'cover'). Empty = the normal layout (one A4 per full page, paired half pages).
+ */
+export interface PrintLayout {
+  /** Half-page articles placed alone on a full-height page. */
+  promoted: string[];
+  /** Pages whose content flows onto as many pages as it needs (no fixed slot). */
+  flowing: string[];
+}
 
 export interface RenderIssueOptions {
   /** QA preview of an existing snapshot: visibly marked, never a published issue. */
   preview?: { note: string };
+  /** Renderer-decided fallbacks; omitted = normal layout. */
+  layout?: PrintLayout;
 }
 
 const STATUS: Record<PublicationStatus, string> = {
@@ -59,12 +78,6 @@ const list = (items: string[], cls = '') =>
     ? `<ul${cls ? ` class="${cls}"` : ''}>${items.map((i) => `<li>${e(i)}</li>`).join('')}</ul>`
     : '';
 const cites = (keys: string[]) => `<span class="cite">[${keys.map(e).join(', ')}]</span>`;
-const link = (url: string, label: string) => {
-  const safe = safeHttpUrl(url);
-  return safe
-    ? `<a href="${e(safe)}">${e(label)}</a> <span class="url">${e(safe)}</span>`
-    : e(label);
-};
 /** Model text may contain line breaks: each non-empty line becomes its own paragraph. */
 const paragraphs = (text: string) =>
   text
@@ -142,6 +155,11 @@ a { color: var(--green); text-decoration: none; }
   padding: 2mm 3mm; margin: 0 0 3mm; break-inside: avoid; }
 .source-card p { margin: 0 0 1mm; }
 .source-card ul { list-style: none; padding: 0; margin: 1mm 0 0; }
+/* v6: references on one wrapped line (label link + short visible URL), not one block each. */
+.source-card ul.refs li { display: inline; margin: 0; }
+.source-card ul.refs li + li::before { content: ' · '; color: var(--muted); }
+.source-card ul.refs .url { display: inline; overflow-wrap: anywhere; word-break: normal; }
+.abbr { font-family: var(--sans); font-size: 7pt; color: var(--muted); font-style: italic; }
 .badges { margin-bottom: 1mm; }
 .badge { display: inline-block; font-size: 7pt; padding: 0.3mm 1.6mm; border: 0.75pt solid #8a8a8a;
   margin: 0 1.5mm 0.8mm 0; }
@@ -186,10 +204,12 @@ a { color: var(--green); text-decoration: none; }
 .slot-content { display: flow-root; }
 .half-sheet .print-slot { height: 50%; }
 .half-sheet .print-slot + .print-slot { border-top: 0.75pt solid var(--rule); padding-top: 3mm; }
-.formatted .print-slot .article { margin: 0; padding: 0; border: 0; }
-.formatted .print-slot .article.role-cover { break-before: auto; }
-.half-sheet h2.headline { font-size: 15pt; }
-.half-sheet .article-body { column-count: 1; }
+/* v6 continuation: the page's content flows onto as many pages as it needs, at full size. */
+.print-sheet.flow-sheet { height: auto; }
+.formatted .print-sheet .article { margin: 0; padding: 0; border: 0; }
+.formatted .print-sheet .article.role-cover { break-before: auto; }
+.half-style h2.headline { font-size: 15pt; }
+.half-style .article-body { column-count: 1; }
 .print-sheet .cover { break-after: auto; }
 
 /* Ufuk Raporu */
@@ -219,22 +239,25 @@ a { color: var(--green); text-decoration: none; }
 .next { background: var(--sage); border-left: 2pt solid var(--green); padding: 2.5mm 3.5mm; break-inside: avoid; }
 `;
 
-/** The full-text passages an article was written with (section and page), if any. */
-function inspected(a: IssueArticle): string {
-  if (!a.source.excerpts?.length) return '';
-  const parts = a.source.excerpts.map((x) =>
-    [x.section, x.page ? `s. ${x.page}` : null].filter(Boolean).join(', '),
-  );
-  return `<p>İncelenen bölümler: ${e([...new Set(parts.filter(Boolean))].join(' · '))}</p>`;
-}
-
 function sourceCard(a: IssueArticle): string {
-  const authors =
-    a.source.authors.slice(0, 6).join(', ') + (a.source.authors.length > 6 ? ' ve diğerleri' : '');
-  const meta = [authors, a.source.publishedAt, a.source.venue]
+  const src = presentSource(a.source);
+  const meta = [src.authors.text, a.source.publishedAt, src.venue?.text]
     .filter((v): v is string => Boolean(v))
     .map(e);
-  const refs = a.source.references.map((r) => `<li>${link(r.url, r.label)}</li>`).join('');
+  // Only http(s) references become links; each keeps its complete URL as the link target.
+  const refs = src.references
+    .map((r) => {
+      const safe = safeHttpUrl(r.href);
+      return safe
+        ? `<li><a href="${e(safe)}">${e(r.label)}</a> <span class="url">${e(r.display)}</span></li>`
+        : `<li>${e(r.label)}</li>`;
+    })
+    .join('');
+  const sections = src.sections.length
+    ? `<p>İncelenen bölümler: ${e(src.sections.join(' · '))}${
+        src.moreSections > 0 ? ` ve ${src.moreSections} bölüm daha` : ''
+      }</p>`
+    : '';
   return `<aside class="source-card" aria-label="Kaynak">
     <div class="badges"><span class="badge">${e(STATUS[a.source.publicationStatus])}</span>${
       a.source.coverage === ContentCoverage.ABSTRACT_ONLY
@@ -243,9 +266,13 @@ function sourceCard(a: IssueArticle): string {
           ? '<span class="badge">Özet ve seçilmiş tam metin bölümleri</span>'
           : ''
     }</div>
-    <p><strong class="sans">Kaynak:</strong> ${e(a.source.title)}</p>
-    <p>${meta.join(' · ')}</p>${inspected(a)}
-    <ul>${refs}</ul>
+    <p><strong class="sans">Kaynak:</strong> ${e(src.title.text)}</p>
+    <p>${meta.join(' · ')}</p>${sections}
+    <ul class="refs">${refs}</ul>${
+      src.abbreviated
+        ? '<p class="abbr">Kaynak bilgileri baskı için kısaltıldı; tam kayıt kaynak bağlantısında.</p>'
+        : ''
+    }
   </aside>`;
 }
 
@@ -466,31 +493,59 @@ ${
 }`;
 }
 
-function sheet(slots: string[], half = false): string {
-  return `<div class="print-sheet${half ? ' half-sheet' : ''}">${slots
-    .map((slot) => `<div class="print-slot"><div class="slot-content">${slot}</div></div>`)
+type SlotKind = 'cover' | 'full' | 'half' | 'promoted';
+
+/** A fixed A4 sheet of measured slots (`data-slot`/`data-kind`: what the renderer fits). */
+function sheet(slots: { key: string; html: string }[], kind: SlotKind): string {
+  const cls = kind === 'half' ? ' half-sheet half-style' : kind === 'promoted' ? ' half-style' : '';
+  return `<div class="print-sheet${cls}">${slots
+    .map(
+      (slot) =>
+        `<div class="print-slot" data-slot="${e(slot.key)}" data-kind="${kind}"><div class="slot-content">${slot.html}</div></div>`,
+    )
     .join('')}</div>`;
 }
 
-function formattedEdition(content: IssueContentModel, banner: string): string {
-  if (content.articles.length === 1) return sheet([banner + briefing(content)]);
+/** Continuation: the page starts on a new sheet and flows over as many pages as it needs. */
+function flowSheet(key: string, html: string, halfStyle: boolean): string {
+  return `<div class="print-sheet flow-sheet${halfStyle ? ' half-style' : ''}" data-flow="${e(key)}">${html}</div>`;
+}
 
-  const pages = [sheet([banner + coverPage(content)])];
-  let halfPage: string[] = [];
+function formattedEdition(content: IssueContentModel, banner: string, layout: PrintLayout): string {
+  const flowing = new Set(layout.flowing);
+  const promoted = new Set(layout.promoted);
+  if (content.articles.length === 1) {
+    const only = banner + briefing(content);
+    return flowing.has('cover')
+      ? flowSheet('cover', only, false)
+      : sheet([{ key: 'cover', html: only }], 'cover');
+  }
+
+  const cover = banner + coverPage(content);
+  const pages = [
+    flowing.has('cover')
+      ? flowSheet('cover', cover, false)
+      : sheet([{ key: 'cover', html: cover }], 'cover'),
+  ];
+  // Reading order is the article order; a promoted or flowing half page ends the current pair.
+  let halfPage: { key: string; html: string }[] = [];
+  const flushHalves = () => {
+    if (halfPage.length) pages.push(sheet(halfPage, 'half'));
+    halfPage = [];
+  };
   for (const a of content.articles) {
-    if (a.format === 'HALF_PAGE') {
-      halfPage.push(article(a, 2));
-      if (halfPage.length === 2) {
-        pages.push(sheet(halfPage, true));
-        halfPage = [];
-      }
+    const half = a.format === 'HALF_PAGE';
+    const html = article(a, 2);
+    if (half && !promoted.has(a.key) && !flowing.has(a.key)) {
+      halfPage.push({ key: a.key, html });
+      if (halfPage.length === 2) flushHalves();
       continue;
     }
-    if (halfPage.length) pages.push(sheet(halfPage, true));
-    halfPage = [];
-    pages.push(sheet([article(a, 2)]));
+    flushHalves();
+    if (flowing.has(a.key)) pages.push(flowSheet(a.key, html, half));
+    else pages.push(sheet([{ key: a.key, html }], half ? 'promoted' : 'full'));
   }
-  if (halfPage.length) pages.push(sheet(halfPage, true));
+  flushHalves();
   return pages.join('\n');
 }
 
@@ -515,7 +570,7 @@ export function renderIssueHtml(
 <title>${e(content.publicationName)} — Sayı ${e(content.issueNumber)} — ${e(content.issueDate)}</title>
 <style>${CSS}</style></head>
 <body class="${single ? 'briefing' : 'magazine'}${formatted ? ' formatted' : ''}">
-${formatted ? formattedEdition(content, banner) : banner + (single ? briefing(content) : magazine(content))}
+${formatted ? formattedEdition(content, banner, options.layout ?? { promoted: [], flowing: [] }) : banner + (single ? briefing(content) : magazine(content))}
 ${outlook(content.outlook, mode)}
 </body></html>`;
 }
