@@ -1,0 +1,6 @@
+{
+  "name": "@papermorning/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "PaperMorning HTTP API client generated from contracts/openapi.json"
+}

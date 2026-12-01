@@ -1,0 +1,6 @@
+{
+  "name": "@papermorning/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "PaperMorning web client (React + Vite + TypeScript); initialized for the UI implementation"
+}

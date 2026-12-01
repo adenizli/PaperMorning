@@ -1,6 +1,6 @@
 # PaperMorning
 
-Bu depo NestJS backend'ini içerir. Yayın düzeni ve istemci sözleşmesi için [PaperMorning yayın ve okuma akışı](docs/PUBLICATION_FORMAT.md) belgesini oku. [HTML tasarım referansı](docs/frontend-reference/index.html), ayrı React/Vite ve Electron istemcisi için örnek uygulamadır.
+Bu depo npm workspaces monoreposudur: `apps/server` (NestJS backend), `apps/web` (React + Vite), `packages/api-client` (`contracts/openapi.json`'dan Orval ile üretilir; elle düzenlenmez). Web, API'ye yalnızca üretilmiş istemciyle erişir ve sunucu kaynağını içe aktarmaz. Yayın düzeni ve istemci sözleşmesi için [PaperMorning yayın ve okuma akışı](docs/PUBLICATION_FORMAT.md) belgesini oku. [HTML tasarım referansı](docs/frontend-reference/index.html), `apps/web` için örnek uygulamadır.
 
 - Bir sayının web ve PDF sürümleri aynı dondurulmuş `IssueContentModel` içeriğini okur. Web istemcisi sayıyı mevcut arşiv API'sinden alır ve PDF için yetkili indirme ucuna bağlanır.
 - Yeni sayılar `issue-print-v6` şablonunu ve `article-v6` yazım yönergesini kullanır (seçilmiş açık erişim pasajları: [uyarlanabilir kanıt](docs/EVIDENCE.md); kısmi inceleme asla `FULL_TEXT` değildir). PDF şablonuna değişiklik yaparken gerçek Chromium ile bir, üç ve altı makaleli sayıları kontrol et. Geliştirme için `issue:preview` ve `pdf:smoke` komutlarını kullan.

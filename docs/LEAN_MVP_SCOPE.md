@@ -45,7 +45,7 @@ E-posta doğrulama, refresh token, uzun oturum yönetimi, SSO/OAuth, MFA, kurums
 
 ## Mimari sahibi için sade seçenekler (karar verilmedi)
 
-**Kesinleşen teknik yığın:** NestJS modüler monolit + PostgreSQL + TypeORM (migration; synchronize=false); ayrı repository'de React + Vite + React Router, aynı frontend'in Electron sürümü; iki farklı deploy, monorepo yok. Private kalıcı volume'de PDF arşivi; tek NestJS process içinde zamanlanmış işler. Redis, queue ve mikroservis yok. Ayrıntı: [ARCHITECTURE_MVP.md](ARCHITECTURE_MVP.md). PDF motoru, SMTP adaptörü ve domain modül sınırları sonraki görüşmede netleştirilir.
+**Kesinleşen teknik yığın:** NestJS modüler monolit + PostgreSQL + TypeORM (migration; synchronize=false); aynı depoda (npm workspaces monoreposu: `apps/server`, `apps/web`, `packages/api-client`, `contracts/openapi.json`; 2026-12-01 kararı, önceki iki depo kararının yerine geçer) React + Vite + React Router, aynı frontend'in Electron sürümü; sunucu ve istemci ayrı dağıtılır. Private kalıcı volume'de PDF arşivi; tek NestJS process içinde zamanlanmış işler. Redis, queue ve mikroservis yok. Ayrıntı: [ARCHITECTURE_MVP.md](ARCHITECTURE_MVP.md). PDF motoru, SMTP adaptörü ve domain modül sınırları sonraki görüşmede netleştirilir.
 
 ## Kabul ölçütü
 

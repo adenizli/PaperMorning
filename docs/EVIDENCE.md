@@ -69,7 +69,7 @@ Reddedilen iki cümle: "Ampirik bulgu bildirilmiyor; çalışma açıkça deneys
 - **Atıf bir istisna değildir.** "Yazarlar … sınanmadığını belirtiyor" ancak kanıtta yazarlar bunu açıkça söylüyorsa geçer; aksi halde aynı kapsam reddi.
 - **Daha katıdır.** Kapsam istisnaları cümle değil yan cümle başınadır ("Özette bildirilmiyor; çalışma deneysel olarak sınanmamış" ikinci yarısı için reddedilir); "Özetle," (kısaca) özet kapsamı sayılmaz; "çalışma deneysel değil" bir çalışma kapsamı iddiasıdır.
 
-Üretimdeki özetler bu depoda yok; testler bu durumları ayıran deterministik özetlerle çalışır (`test/fixtures/evidence.fixture.ts`). Gerçek özetlerle kontrol: `article:check` (aşağıda), Claude çağrısı yapmaz.
+Üretimdeki özetler bu depoda yok; testler bu durumları ayıran deterministik özetlerle çalışır (`apps/server/test/fixtures/evidence.fixture.ts`). Gerçek özetlerle kontrol: `article:check` (aşağıda), Claude çağrısı yapmaz.
 
 ## Doğrulama farkında yeniden deneme
 

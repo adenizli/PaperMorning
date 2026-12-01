@@ -10,7 +10,8 @@
 
 - Backend: **NestJS (TypeScript), one modular-monolith deployable, PostgreSQL, TypeORM**, explicit migrations; `synchronize: false`.
 - Frontend: **React + Vite + React Router**. One client codebase, built both for a browser and an **Electron** desktop shell. No SSR, Next.js, frontend API routes, or separate Electron business backend.
-- Repositories: **two independent repositories**, server and client; **no monorepo**. Exchange an explicit versioned HTTP API/OpenAPI contract, not source-code imports.
+- Repository: **one monorepo with native npm workspaces** (owner decision 2026-12-01; supersedes the earlier two-repository decision). `apps/server` (`@papermorning/server`), `apps/web` (`@papermorning/web`), `packages/api-client` (`@papermorning/api-client`), `contracts/openapi.json`; one root `package.json` and one `package-lock.json`. No Nx, Turborepo or pnpm.
+- Dependency direction: server controllers and DTOs generate the OpenAPI contract (`contracts/openapi.json`); the contract generates the API client (Orval); the web app consumes the API client as a workspace dependency. The web app never imports server source and the server never depends on the frontend. Generated files are never edited by hand.
 - Self-hosting: one NestJS process and one PostgreSQL service, persistent private PDF volume. Optional simple Docker Compose for server+DB; deployable behind an HTTPS reverse proxy. React static web build can be hosted by NestJS or a normal static server.
 - Web: use same-origin `/api` when hosted together; configure SPA fallback for React Router. Desktop: user enters the server URL/IP at runtime; Electron connects to the same NestJS API. Never bake a specific server address into the build.
 - No Redis, RabbitMQ, Kafka, Kubernetes, vector DB, second application worker, distributed scheduler, custom workflow framework, or microservices in MVP.
@@ -47,10 +48,10 @@ These belong in `ReaderPreference`/`TopicPreference`, not in the signup form or 
 ## 4. Layering and dependency injection
 
 Four responsibilities:
-- `src/domain/`: business modules, controllers, domain services/models and owned repositories/entities.
-- `src/service/`: integration adapters (academic sources, Claude, SMTP, PDF renderer, filesystem, persistence setup).
-- `src/core/`: application-level concerns (authentication guard/token, scheduler, configuration and context when necessary).
-- `src/common/`: stateless shared helpers, enum/types/error primitives. No business policy.
+- `apps/server/src/domain/`: business modules, controllers, domain services/models and owned repositories/entities.
+- `apps/server/src/service/`: integration adapters (academic sources, Claude, SMTP, PDF renderer, filesystem, persistence setup).
+- `apps/server/src/core/`: application-level concerns (authentication guard/token, scheduler, configuration and context when necessary).
+- `apps/server/src/common/`: stateless shared helpers, enum/types/error primitives. No business policy.
 
 Rules:
 - `main.ts` only starts NestJS; `app.module.ts` composes `CoreModule`, `ServiceModule`, and `DomainModule`.
@@ -64,7 +65,9 @@ Rules:
 Representative shape, not a mandate to create every placeholder:
 
 ```text
-server/src/
+package.json          # npm workspaces root, one package-lock.json
+contracts/openapi.json # generated from the server; source of the API client
+apps/server/src/
   main.ts
   app.module.ts
   bootstrap/
@@ -87,20 +90,21 @@ server/src/
     account/
     research/
     publication/
-server/test/
+apps/server/test/
   unit/
   integration/
   module-init/
   e2e/
 
-client/
-  src/               # shared React UI, route components, API client
-  electron/          # main/preload, no duplicate business services
+packages/api-client/  # Orval output: models, fetch functions, TanStack Query hooks (generated)
+apps/web/
+  src/               # shared React UI and route components; API access only via @papermorning/api-client
+  electron/          # (later) main/preload, no duplicate business services
 ```
 
 **Approved domain boundaries (owner decisions, 2026-11-22):**
 - **ResearchModule**: five domain models (`PaperModel`, `PaperVersionModel`, `PaperScreeningModel`, `PaperAnalysisModel`, `ResearchRunModel`). Its work is independent of individual user accounts: academic discovery, deduplication, versioned provenance, optional Haiku screening, cached Sonnet scientific analysis, public research query service. It does **not** produce personal publications, article variants, PDFs or email. Implementation task: [P0-01](https://github.com/adenizli/PaperMorning/issues/2).
-- **AccountModule**: three domain models (`UserModel`, `ReaderPreferenceModel`, `TopicPreferenceModel`) and two domain services (`AccountService`, `PreferenceService`), plus minimal auth in `src/core/auth/`. Exactly three registration inputs; no verification email; 3h unrefreshed authentication. Account never imports Research; Publication will access preferences through the public service. Implementation task: [P0-02](https://github.com/adenizli/PaperMorning/issues/3).
+- **AccountModule**: three domain models (`UserModel`, `ReaderPreferenceModel`, `TopicPreferenceModel`) and two domain services (`AccountService`, `PreferenceService`), plus minimal auth in `apps/server/src/core/auth/`. Exactly three registration inputs; no verification email; 3h unrefreshed authentication. Account never imports Research; Publication will access preferences through the public service. Implementation task: [P0-02](https://github.com/adenizli/PaperMorning/issues/3).
 - **PublicationModule**: owner-approved single domain module for personal selection/writing, structured closing Ufuk Raporu, immutable web/PDF issue snapshot and archive, delivery state and feedback. **Five persistent models:** `ArticleVariantModel`, `IssueModel`, `PublicationRunModel`, `EmailDeliveryModel`, `FeedbackModel`. **Two nested non-table models:** `IssueContentModel` and `OutlookReportModel` (inside issue JSONB). **Six domain services:** `PublicationService`, `EditorialService`, `ArticleWritingService`, `OutlookService`, `IssueService`, `DeliveryService`. Feedback write can live in IssueService for MVP. **No separate** EditorialModule, DeliveryModule or FeedbackModule. Implementation task: [P0-03](https://github.com/adenizli/PaperMorning/issues/4). PDF rendering, SMTP transport and scheduler live behind independently defined integration adapters/tick rather than in this domain.
 
 **Note:** The six domain names in the representative folder tree above are historical candidates only. For the current approved lean scope, implement `account/`, `research/` and `publication/`. Do not create `editorial/`, `delivery/` or `feedback/` as separate domain modules by default.
@@ -167,7 +171,7 @@ PUT    /api/issues/:id/feedback/:contentKey
 - One React Router app: login/register, settings, today's issue, issue archive, article/outlook view and 👍/👎.
 - Web can access a configured reachable server; desktop app prompts for `https://host` or local `http://LAN-IP:port`, tests `/api/health`, and remembers the endpoint. Unencrypted HTTP is **local trusted-network only**; remote connections need HTTPS or a private VPN.
 - Electron: safe preload + `contextIsolation`, no `nodeIntegration` or general IPC execution. No business database or Claude key inside Electron.
-- Server and client install independently. A future combined installer may offer Server / Desktop / Both, but is **P1** unless packaging is trivial.
+- Server and client are built and deployed independently from the same repository (server: Docker image; web: static build). A future combined installer may offer Server / Desktop / Both, but is **P1** unless packaging is trivial.
 
 ## 10. Small but non-negotiable tests
 

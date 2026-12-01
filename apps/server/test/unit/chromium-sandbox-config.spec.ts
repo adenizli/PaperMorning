@@ -67,9 +67,9 @@ describe('Chromium sandbox configuration', () => {
   });
 
   describe('deployment files', () => {
-    const root = join(__dirname, '..', '..');
-    const compose = readFileSync(join(root, 'docker-compose.yml'), 'utf8');
-    const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8');
+    const serverDir = join(__dirname, '..', '..');
+    const compose = readFileSync(join(serverDir, '..', '..', 'docker-compose.yml'), 'utf8');
+    const dockerfile = readFileSync(join(serverDir, 'Dockerfile'), 'utf8');
     const server = compose.slice(compose.indexOf('\n  server:'), compose.indexOf('\n  mailpit:'));
 
     it('compose fixes the container value instead of interpolating it from .env', () => {

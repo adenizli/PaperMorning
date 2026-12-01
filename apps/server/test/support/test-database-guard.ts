@@ -146,9 +146,14 @@ export function guardInputFromEnvironment(env: NodeJS.ProcessEnv = process.env):
   };
 }
 
+/** The application's DATABASE_URL from a developer .env (repository root, or the server package). */
 function dotenvDatabaseUrl(): string | undefined {
-  const file = join(__dirname, '..', '..', '.env');
-  if (!existsSync(file)) return undefined;
+  const files = [
+    join(__dirname, '..', '..', '..', '..', '.env'),
+    join(__dirname, '..', '..', '.env'),
+  ];
+  const file = files.find((f) => existsSync(f));
+  if (!file) return undefined;
   return parseDotenv(readFileSync(file)).DATABASE_URL;
 }
 
