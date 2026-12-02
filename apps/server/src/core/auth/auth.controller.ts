@@ -77,7 +77,7 @@ export class AuthController {
     schema: { type: 'string', enum: ['desktop'] },
   })
   @ApiOkResponse({ type: LoginResponseDto, headers: SET_SESSION_COOKIE })
-  @ApiErrors(400, 401, 429)
+  @ApiErrors(400, 401, 403, 429)
   @Public()
   @UseGuards(ThrottlerGuard)
   @Post('login')
@@ -98,6 +98,7 @@ export class AuthController {
   @ApiOperation({ operationId: 'logout', summary: 'Log out (clears the session cookie)' })
   @ApiNoContentResponse({ description: 'Session cookie cleared.', headers: SET_SESSION_COOKIE })
   @Public()
+  @ApiErrors(403)
   @Post('logout')
   @HttpCode(204)
   logout(@Res({ passthrough: true }) response: Response): void {

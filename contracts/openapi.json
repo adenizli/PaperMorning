@@ -67,6 +67,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests (rate limit).",
             "content": {
@@ -96,6 +106,16 @@
                 "description": "The HttpOnly, SameSite session cookie (3 hours).",
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -249,6 +269,94 @@
           }
         ],
         "summary": "The reader's published (READY) issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/first": {
+      "get": {
+        "operationId": "getFirstIssueStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstIssueStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "The reader's first issue status",
+        "tags": [
+          "issues"
+        ]
+      },
+      "post": {
+        "operationId": "startFirstIssue",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstIssueStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (cross-site request with the session cookie, or a disabled operation).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Start the reader's first issue using saved topics",
         "tags": [
           "issues"
         ]
@@ -593,7 +701,17 @@
       },
       "put": {
         "operationId": "replacePreferences",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "preserveEmail",
+            "required": false,
+            "in": "query",
+            "description": "Preserve the stored email opt-in. A new preference record keeps the default opt-out.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -657,6 +775,96 @@
         "summary": "Replace the reader's settings and topics (full replacement)",
         "tags": [
           "preferences"
+        ]
+      }
+    },
+    "/api/preferences/catalog": {
+      "get": {
+        "operationId": "getTopicCatalog",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopicCatalog"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Supported research topics and languages",
+        "tags": [
+          "preferences"
+        ]
+      }
+    },
+    "/api/presentation/run": {
+      "get": {
+        "operationId": "getStudioRun",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (also returned for resources owned by another reader).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Observe the presenter’s own publication run",
+        "tags": [
+          "studio"
         ]
       }
     }
@@ -1132,6 +1340,58 @@
         "enum": [
           1,
           -1
+        ]
+      },
+      "FirstIssueFailure": {
+        "type": "string",
+        "enum": [
+          "NO_ELIGIBLE_RESEARCH",
+          "BUDGET_EXCEEDED",
+          "PREPARATION_FAILED"
+        ]
+      },
+      "FirstIssueState": {
+        "type": "string",
+        "enum": [
+          "SELECT_TOPICS",
+          "AVAILABLE",
+          "PREPARING",
+          "READY",
+          "FAILED"
+        ]
+      },
+      "FirstIssueStatus": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FirstIssueState"
+              }
+            ]
+          },
+          "issueId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "failure": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FirstIssueFailure"
+              }
+            ]
+          },
+          "canRetry": {
+            "type": "boolean"
+          },
+          "retryAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "state"
         ]
       },
       "FrontPage": {
@@ -2059,6 +2319,154 @@
           "PDF"
         ]
       },
+      "StudioAnalysisDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "output",
+          "model"
+        ]
+      },
+      "StudioResearchDto": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "DISCOVERY",
+              "SCREENING",
+              "ANALYSIS",
+              "DONE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "RUNNING",
+              "COMPLETED",
+              "FAILED"
+            ]
+          },
+          "discovered": {
+            "type": "integer"
+          },
+          "screened": {
+            "type": "integer"
+          },
+          "accepted": {
+            "type": "integer"
+          },
+          "analyzed": {
+            "type": "integer"
+          },
+          "reused": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "topic",
+          "stage",
+          "status",
+          "discovered",
+          "screened",
+          "accepted",
+          "analyzed",
+          "reused"
+        ]
+      },
+      "StudioRun": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StudioState"
+              }
+            ]
+          },
+          "currentStep": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "research": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioResearchDto"
+            }
+          },
+          "discoveredTitle": {
+            "type": "string",
+            "nullable": true
+          },
+          "analysis": {
+            "$ref": "#/components/schemas/StudioAnalysisDto"
+          },
+          "selected": {
+            "type": "integer",
+            "nullable": true
+          },
+          "written": {
+            "type": "integer",
+            "nullable": true
+          },
+          "outlook": {
+            "type": "string",
+            "nullable": true
+          },
+          "issueId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "required": [
+          "status",
+          "currentStep",
+          "date",
+          "updatedAt",
+          "research",
+          "discoveredTitle",
+          "selected",
+          "written",
+          "outlook",
+          "issueId"
+        ]
+      },
+      "StudioState": {
+        "type": "string",
+        "enum": [
+          "IDLE",
+          "RUNNING",
+          "READY",
+          "FAILED",
+          "INTERRUPTED"
+        ]
+      },
       "TocEntry": {
         "type": "object",
         "properties": {
@@ -2090,13 +2498,63 @@
           "OUTLOOK"
         ]
       },
+      "TopicCatalog": {
+        "type": "object",
+        "properties": {
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TopicCatalogEntry"
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReaderLanguage"
+            }
+          }
+        },
+        "required": [
+          "topics",
+          "languages"
+        ]
+      },
+      "TopicCatalogEntry": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TopicKey"
+              }
+            ]
+          },
+          "labelTr": {
+            "type": "string",
+            "example": "Robotik"
+          }
+        },
+        "required": [
+          "key",
+          "labelTr"
+        ]
+      },
       "TopicKey": {
         "type": "string",
         "enum": [
           "artificial-intelligence",
+          "machine-learning",
+          "natural-language-processing",
+          "radio-frequency",
+          "signal-processing",
+          "wireless-networking",
+          "computer-vision",
+          "embedded-edge-computing",
+          "control-systems",
           "computer-architecture",
           "quantum-physics",
           "aerospace",
+          "satellite-remote-sensing",
           "medicine",
           "robotics",
           "climate-science"
@@ -2197,7 +2655,7 @@
             "type": "boolean"
           },
           "topics": {
-            "maxItems": 7,
+            "maxItems": 16,
             "description": "Full replacement of the reader's topics.",
             "type": "array",
             "items": {

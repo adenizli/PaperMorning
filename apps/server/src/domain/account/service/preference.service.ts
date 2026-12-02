@@ -32,7 +32,11 @@ export class PreferenceService {
     return { reader: reader ?? defaultReaderPreference(userId), topics };
   }
 
-  async replaceForUser(userId: string, input: UpdatePreferencesInput): Promise<ReaderProfileModel> {
+  async replaceForUser(
+    userId: string,
+    input: UpdatePreferencesInput,
+    preserveEmail = false,
+  ): Promise<ReaderProfileModel> {
     const problems: string[] = [];
     if (!(SUPPORTED_LANGUAGES as readonly string[]).includes(input.language)) {
       problems.push('language is not supported');
@@ -66,6 +70,7 @@ export class PreferenceService {
         dailyEmailEnabled: input.dailyEmailEnabled,
       },
       topics,
+      preserveEmail,
     );
     return this.getForUser(userId);
   }

@@ -6,6 +6,7 @@ import {
 } from '../repository/paper-analysis-repository.service';
 import { PaperRepositoryService } from '../repository/paper-repository.service';
 import { PaperScreeningRepositoryService } from '../repository/paper-screening-repository.service';
+import { PaperVersionRepositoryService } from '../repository/paper-version-repository.service';
 import { ANALYSIS_PROMPT_VERSION, ANALYSIS_SCHEMA_VERSION } from './paper-analysis.service';
 
 export interface FailedAnalysisView {
@@ -31,6 +32,7 @@ export class ResearchQueryService {
     private readonly analyses: PaperAnalysisRepositoryService,
     private readonly screenings: PaperScreeningRepositoryService,
     private readonly papers: PaperRepositoryService,
+    private readonly versions: PaperVersionRepositoryService,
   ) {}
 
   async listAnalyzedPapers(query: ResearchQuery): Promise<ResearchPaperView[]> {
@@ -75,6 +77,28 @@ export class ResearchQueryService {
       schemaVersion: ANALYSIS_SCHEMA_VERSION,
     });
     return this.toViews(rows, topicKeys, false);
+  }
+
+  async observedResearch(discoveredId: string | undefined, candidateIds: string[]) {
+    const [versions, rows] = await Promise.all([
+      discoveredId ? this.versions.findByIds([discoveredId]) : [],
+      this.analyses.findCompletedWithVersions({
+        paperVersionIds: candidateIds,
+        promptVersion: ANALYSIS_PROMPT_VERSION,
+        schemaVersion: ANALYSIS_SCHEMA_VERSION,
+      }),
+    ]);
+    const sample = rows.find(({ analysis }) => analysis.content);
+    return {
+      discoveredTitle: versions[0]?.title ?? null,
+      analysis: sample?.analysis.content
+        ? {
+            title: sample.version.title,
+            output: sample.analysis.content.summary.slice(0, 1_000),
+            model: sample.analysis.model,
+          }
+        : null,
+    };
   }
 
   private async toViews(

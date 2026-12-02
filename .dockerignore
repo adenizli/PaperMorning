@@ -1,5 +1,4 @@
-# Build context is the repository root; the server image needs only the workspace manifests,
-# the lockfile and apps/server/{src,tsconfig*.json}.
+# Both images use the repository root and the shared npm workspace lockfile.
 **/node_modules
 **/dist
 **/coverage
@@ -11,8 +10,7 @@ data
 docs
 contracts
 apps/server/test
-apps/web/*
-!apps/web/package.json
-packages/api-client/*
-!packages/api-client/package.json
+apps/web/tests
+**/playwright-report
+**/test-results
 *.log

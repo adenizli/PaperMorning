@@ -57,6 +57,22 @@ services:
     mem_limit: 1536m
     memswap_limit: 1536m
 
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - '127.0.0.1:${WEB_PORT:-8080}:8080'
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
   # Optional local mail sink for demos/tests only (not started by default):
   #   docker compose --profile mail-sink up -d mailpit   -> UI on http://127.0.0.1:8025
   #   then set SMTP_HOST=mailpit (inside compose) or 127.0.0.1 with SMTP_PORT=1025, SMTP_SECURE=none,

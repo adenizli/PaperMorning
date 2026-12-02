@@ -28,7 +28,12 @@ async function readBody(response: Response): Promise<unknown> {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, { ...options, credentials: 'same-origin' });
+  const response = await fetch(url, {
+    ...options,
+    credentials: 'same-origin',
+    mode: 'same-origin',
+    cache: 'no-store',
+  });
   const body = await readBody(response);
   if (!response.ok) throw new ApiError(response.status, body);
   return body as T;

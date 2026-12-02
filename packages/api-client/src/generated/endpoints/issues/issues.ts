@@ -6,22 +6,27 @@
  * OpenAPI spec version: 1.0.0
  */
 import {
+  useMutation,
   useQuery
 } from '@tanstack/react-query';
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult
 } from '@tanstack/react-query';
 
 import type {
   ErrorResponse,
+  FirstIssueStatus,
   Issue,
   IssueSummary
 } from '../../model';
@@ -149,7 +154,178 @@ export function useListIssues<TData = Awaited<ReturnType<typeof listIssues>>, TE
 
 
 
-export const getGetIssueUrl = (id: string,) => {
+export const getGetFirstIssueStatusUrl = () => {
+
+
+
+
+  return `/api/issues/first`
+}
+
+/**
+ * @summary The reader's first issue status
+ */
+export const getFirstIssueStatus = async ( options?: Parameters<typeof apiFetch>[1]): Promise<FirstIssueStatus> => {
+
+  return apiFetch<FirstIssueStatus>(getGetFirstIssueStatusUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetFirstIssueStatusQueryKey = () => {
+    return [
+    `/api/issues/first`
+    ] as const;
+    }
+
+
+export const getGetFirstIssueStatusQueryOptions = <TData = Awaited<ReturnType<typeof getFirstIssueStatus>>, TError = ErrorType<ErrorResponse>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstIssueStatus>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetFirstIssueStatusQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getFirstIssueStatus>>> = ({ signal }) => getFirstIssueStatus({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFirstIssueStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetFirstIssueStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getFirstIssueStatus>>>
+export type GetFirstIssueStatusQueryError = ErrorType<ErrorResponse>
+
+
+/** @summary The reader's first issue status */
+export function useGetFirstIssueStatus<TData = Awaited<ReturnType<typeof getFirstIssueStatus>>, TError = ErrorType<ErrorResponse>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstIssueStatus>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFirstIssueStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getFirstIssueStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The reader's first issue status */
+export function useGetFirstIssueStatus<TData = Awaited<ReturnType<typeof getFirstIssueStatus>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstIssueStatus>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFirstIssueStatus>>,
+          TError,
+          Awaited<ReturnType<typeof getFirstIssueStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The reader's first issue status */
+export function useGetFirstIssueStatus<TData = Awaited<ReturnType<typeof getFirstIssueStatus>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstIssueStatus>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary The reader's first issue status */
+export function useGetFirstIssueStatus<TData = Awaited<ReturnType<typeof getFirstIssueStatus>>, TError = ErrorType<ErrorResponse>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFirstIssueStatus>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetFirstIssueStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getStartFirstIssueUrl = () => {
+
+
+
+
+  return `/api/issues/first`
+}
+
+/**
+ * @summary Start the reader's first issue using saved topics
+ */
+export const startFirstIssue = async ( options?: Parameters<typeof apiFetch>[1]): Promise<FirstIssueStatus> => {
+
+  return apiFetch<FirstIssueStatus>(getStartFirstIssueUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getStartFirstIssueMutationKey = () => ['startFirstIssue'] as const;
+
+export const getStartFirstIssueMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startFirstIssue>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startFirstIssue>>, TError,void, TContext> => {
+
+const mutationKey = getStartFirstIssueMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startFirstIssue>>, void> = () => {
+
+
+          return  startFirstIssue(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartFirstIssueMutationResult = NonNullable<Awaited<ReturnType<typeof startFirstIssue>>>
+
+    export type StartFirstIssueMutationError = ErrorType<ErrorResponse>
+
+
+    /** @summary Start the reader's first issue using saved topics */
+export const useStartFirstIssue = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startFirstIssue>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof startFirstIssue>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getStartFirstIssueMutationOptions(options), queryClient);
+    }
+    export const getGetIssueUrl = (id: string,) => {
 
 
 

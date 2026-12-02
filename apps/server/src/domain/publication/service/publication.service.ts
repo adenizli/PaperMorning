@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { DateTime } from 'luxon';
 import { ClaimLostError } from '../../../common/persistence/claim-lost.error';
 import { LeaseHeartbeat } from '../../../common/persistence/lease-heartbeat';
 import { AppConfig } from '../../../config/app.config';
@@ -17,6 +18,7 @@ import {
 } from '../../research';
 import type { EvidencePack, ResearchPaperView } from '../../research';
 import { shiftDate } from '../../../common/time/calendar-date';
+import type { FirstIssueStatus } from '../model/first-issue.model';
 import { IssueModel, IssueStatus } from '../model/issue.model';
 import {
   EvidenceDecision,
@@ -238,15 +240,7 @@ export class PublicationService {
       };
     }
 
-    const { publication } = this.config;
-    const claim = await this.runs.claim(
-      userId,
-      issueDate,
-      publication.leaseSeconds,
-      publication.maxPreparationAttempts,
-      ARTICLE_WRITER_VERSION,
-      options.force === true,
-    );
+    const claim = await this.claimPreparation(userId, issueDate, options.force);
     switch (claim.outcome) {
       case 'COMPLETED':
         return {
@@ -267,6 +261,70 @@ export class PublicationService {
     }
 
     return this.runClaimed(claim.run, claim.claimToken, profile, issueDate);
+  }
+
+  /** Look up the reader's first issue, or claim its preparation before acknowledging a request. */
+  async firstIssue(userId: string, start = false): Promise<FirstIssueStatus> {
+    const readyId = await this.issues.findFirstReadyId(userId);
+    if (readyId) return { state: 'READY', issueId: readyId };
+
+    const profile = await this.preferences.getForUser(userId);
+    const now = DateTime.utc();
+    const today = now.setZone(profile.reader.timezone).toISODate();
+    if (!today) throw new Error('Invalid reader timezone');
+    const latest = await this.runs.findLatestForUser(userId);
+    const nowMs = now.toMillis();
+    const status = latest ? this.firstRunStatus(latest, nowMs) : null;
+    // Keep tracking an active run across local midnight and avoid a second date if the timezone
+    // moves backwards. Older failed runs do not prevent a first issue for a new research window.
+    if (status?.state === 'PREPARING' || status?.state === 'READY') return status;
+    const run = latest && latest.issueDate >= today ? latest : null;
+    if (profile.topics.length === 0) return { state: 'SELECT_TOPICS' };
+    if (!start) return (run && status) ?? { state: 'AVAILABLE' };
+
+    const issueDate = run?.issueDate ?? today;
+    const claim = await this.claimPreparation(userId, issueDate);
+    if (claim.outcome === 'CLAIMED') {
+      // The durable lease, retry limits and checkpoints are shared with the scheduler and CLI.
+      // A browser reload or HTTP timeout cannot start a second worker for this reader/day.
+      void this.runClaimed(claim.run, claim.claimToken, profile, issueDate).catch(
+        (error: unknown) =>
+          this.logger.error(`First issue ${userId}/${issueDate}: ${String(error)}`),
+      );
+      return { state: 'PREPARING' };
+    }
+    return this.firstRunStatus(claim.run, nowMs);
+  }
+
+  private claimPreparation(userId: string, issueDate: string, ignoreBackoff = false) {
+    const { publication } = this.config;
+    return this.runs.claim(
+      userId,
+      issueDate,
+      publication.leaseSeconds,
+      publication.maxPreparationAttempts,
+      ARTICLE_WRITER_VERSION,
+      ignoreBackoff,
+    );
+  }
+
+  private firstRunStatus(run: PublicationRunModel, now: number): FirstIssueStatus {
+    if (run.status === PublicationRunStatus.COMPLETED && run.issueId)
+      return { state: 'READY', issueId: run.issueId };
+    if (run.status === PublicationRunStatus.RUNNING) {
+      return {
+        state: run.leaseExpiresAt && run.leaseExpiresAt.getTime() > now ? 'PREPARING' : 'AVAILABLE',
+      };
+    }
+    const canRetry =
+      run.retryable &&
+      (run.attemptCount < this.config.publication.maxPreparationAttempts ||
+        run.checkpoint.writerVersion !== ARTICLE_WRITER_VERSION);
+    const failure =
+      run.errorKind === 'NO_ELIGIBLE_RESEARCH' || run.errorKind === 'BUDGET_EXCEEDED'
+        ? run.errorKind
+        : 'PREPARATION_FAILED';
+    return { state: 'FAILED', failure, canRetry, retryAt: canRetry ? run.nextAttemptAt : null };
   }
 
   /**
@@ -1204,6 +1262,10 @@ export class PublicationService {
     if (!checkpoint.selection) {
       // Research may run for minutes; the background heartbeat keeps the run lease alive.
       await lease.assertHeld();
+      if (checkpoint.researchTopicKeys?.join(',') !== topicKeys.join(',')) {
+        checkpoint.researchTopicKeys = topicKeys;
+        run = await lease.checkpoint(PublicationStage.SELECTING, checkpoint);
+      }
       await this.refreshResearch(topicKeys, issueDate, lease);
       // The editorial coverage window (research the edition covers), not the cadence.
       const { publication } = this.config;

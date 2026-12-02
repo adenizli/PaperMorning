@@ -28,6 +28,7 @@ export interface AcademicRecord {
 export interface AcademicQuery {
   keywords: string[];
   arxivCategories: string[];
+  requireKeywordMatch?: boolean;
   /** Inclusive YYYY-MM-DD window. */
   from: string;
   until: string;

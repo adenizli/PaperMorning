@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
+import { TOPIC_CATALOG } from '../../src/common/topic/topic-catalog';
 import { PreferenceService } from '../../src/domain/account/service/preference.service';
 import { registerAndLogin, TestSession } from '../support/auth-helpers';
 import { createTestApp, truncateAll } from '../support/test-app';
@@ -30,6 +31,18 @@ describe('Reader preferences (e2e)', () => {
   });
   afterEach(() => app.close());
 
+  it('serves only the supported topic keys, labels and languages to authenticated readers', async () => {
+    await http().get('/api/preferences/catalog').expect(401);
+    const response = await http()
+      .get('/api/preferences/catalog')
+      .set('Cookie', a.cookie)
+      .expect(200);
+    expect(response.body).toEqual({
+      topics: TOPIC_CATALOG.map(({ key, labelTr }) => ({ key, labelTr })),
+      languages: ['tr'],
+    });
+  });
+
   it('returns product defaults with email delivery disabled until opted in', async () => {
     const response = await http().get('/api/preferences').set('Cookie', a.cookie).expect(200);
     expect(response.body).toEqual({
@@ -42,6 +55,51 @@ describe('Reader preferences (e2e)', () => {
       topics: [],
       deliveryLocalTime: '08:00',
     });
+  });
+
+  it('stores the expanded NetLab topic selection independently per reader', async () => {
+    const topicKeys = [
+      'radio-frequency',
+      'aerospace',
+      'machine-learning',
+      'natural-language-processing',
+      'signal-processing',
+      'wireless-networking',
+      'computer-vision',
+      'embedded-edge-computing',
+      'control-systems',
+      'satellite-remote-sensing',
+    ];
+    const input = {
+      ...prefsA,
+      topics: topicKeys.map((topicKey) => ({
+        topicKey,
+        priority: 'HIGH',
+        knowledgeLevel: 'ADVANCED',
+      })),
+    };
+    const write = (body: object) =>
+      http().put('/api/preferences').set('Cookie', a.cookie).send(body);
+    const read = (session: TestSession) =>
+      http().get('/api/preferences').set('Cookie', session.cookie);
+    await write(input).expect(200);
+    const saved = await read(a).expect(200);
+    expect(saved.body.topics.map(({ topicKey }: { topicKey: string }) => topicKey).sort()).toEqual(
+      topicKeys.sort(),
+    );
+    expect((await read(b).expect(200)).body.topics).toEqual([]);
+  });
+
+  it('preserves the current email opt-in during reading-only changes', async () => {
+    const write = () => http().put('/api/preferences').set('Cookie', a.cookie);
+    const fresh = await write().query({ preserveEmail: true }).send(prefsA).expect(200);
+    expect(fresh.body.reader.dailyEmailEnabled).toBe(false);
+    await write().send(prefsA).expect(200);
+    const retained = await write()
+      .query({ preserveEmail: true })
+      .send({ ...prefsA, dailyEmailEnabled: false, timezone: 'UTC' })
+      .expect(200);
+    expect(retained.body.reader).toMatchObject({ dailyEmailEnabled: true, timezone: 'UTC' });
   });
 
   it('stores independent priority and knowledge level per topic', async () => {

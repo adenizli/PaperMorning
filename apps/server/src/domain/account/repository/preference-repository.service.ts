@@ -29,9 +29,15 @@ export class PreferenceRepositoryService {
   }
 
   /** Atomically replaces the reader row and every topic row; any failure rolls back all. */
-  async replace(reader: ReaderPreferenceModel, topics: TopicPreferenceModel[]): Promise<void> {
+  async replace(
+    { dailyEmailEnabled, ...reader }: ReaderPreferenceModel,
+    topics: TopicPreferenceModel[],
+    preserveEmail = false,
+  ): Promise<void> {
     await this.readers.manager.transaction(async (manager) => {
-      await manager.upsert(ReaderPreferenceEntity, reader, ['userId']);
+      // Omit the column from the upsert so concurrent email changes are preserved by the database.
+      const values = preserveEmail ? reader : { ...reader, dailyEmailEnabled };
+      await manager.upsert(ReaderPreferenceEntity, values, ['userId']);
       await manager.delete(TopicPreferenceEntity, { userId: reader.userId });
       if (topics.length > 0) await manager.insert(TopicPreferenceEntity, topics);
     });

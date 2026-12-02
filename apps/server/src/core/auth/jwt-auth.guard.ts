@@ -32,9 +32,12 @@ export class JwtAuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
-
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    if (isPublic) {
+      // Login and logout set or clear a browser cookie even without an existing session.
+      if (!SAFE_METHODS.has(request.method)) this.assertSameOrigin(request);
+      return true;
+    }
     const header = request.headers.authorization;
     const bearer = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
     const cookies = request.cookies as Record<string, string> | undefined;
@@ -53,14 +56,13 @@ export class JwtAuthGuard implements CanActivate {
   private assertSameOrigin(request: AuthenticatedRequest): void {
     const origin = request.headers.origin;
     if (origin) {
-      let host: string | undefined;
+      let site: string;
       try {
-        host = new URL(origin).host;
+        site = new URL(`${request.protocol}://${request.headers.host ?? ''}`).origin;
       } catch {
         throw new ForbiddenException('Invalid Origin');
       }
-      const allowed =
-        host === request.headers.host || this.config.auth.allowedOrigins.includes(origin);
+      const allowed = site === origin || this.config.auth.allowedOrigins.includes(origin);
       if (!allowed) throw new ForbiddenException('Cross-origin request rejected');
       return;
     }

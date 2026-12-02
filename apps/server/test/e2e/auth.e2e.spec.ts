@@ -173,6 +173,25 @@ describe('Authentication (e2e)', () => {
       );
     });
 
+    it('rejects foreign browser auth requests before they can change a session cookie', async () => {
+      await http()
+        .post('/api/auth/login')
+        .set('Host', 'paper.example')
+        .set('Origin', 'https://paper.example')
+        .send({ identifier: 'reader', password: 'valid-password' })
+        .expect(403);
+      const rejected = await http()
+        .post('/api/auth/logout')
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(403);
+      expect(rejected.headers['set-cookie']).toBeUndefined();
+      await http()
+        .post('/api/auth/logout')
+        .set('Host', 'paper.example:8080')
+        .set('Origin', 'http://paper.example:8080')
+        .expect(204);
+    });
+
     it('rejects cookie-authenticated writes from a foreign origin but not same-origin or bearer', async () => {
       const session = await registerAndLogin(app, 'reader');
       const body = {

@@ -1,0 +1,204 @@
+.auth-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  min-height: 100svh;
+}
+.auth-brand {
+  position: relative;
+  display: grid;
+  align-items: center;
+  overflow: hidden;
+  color: var(--paper);
+  background: var(--forest);
+  padding: clamp(2.7rem, 6vw, 6.7rem);
+}
+.auth-brand-inner {
+  position: relative;
+  width: 100%;
+  max-width: 620px;
+}
+.auth-brand .wordmark {
+  font-size: clamp(2.6rem, 6.3vw, 6.8rem);
+  color: var(--paper);
+}
+.auth-brand .wordmark span {
+  color: #ddd6ab;
+}
+.auth-subtitle {
+  margin-top: 1rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+}
+.auth-brand-copy {
+  position: relative;
+  z-index: 1;
+  margin-top: clamp(3.25rem, 9vw, 9rem);
+  padding-top: 1.6rem;
+  border-top: 1px solid #879787;
+}
+.auth-brand-copy h1 {
+  max-width: 13ch;
+  font-size: clamp(2.45rem, 5.4vw, 5.7rem);
+  letter-spacing: -0.052em;
+}
+.auth-brand-copy p {
+  margin-top: 1.4rem;
+  max-width: 32ch;
+  color: #edf0e8;
+  font: 1.16rem/1.55 var(--serif);
+}
+.auth-ornament {
+  position: relative;
+  height: clamp(2.6rem, 8vh, 6.4rem);
+  margin-top: 2.8rem;
+  border-bottom: 1px solid #879787;
+  opacity: 0.75;
+  overflow: hidden;
+}
+.auth-ornament span {
+  position: absolute;
+  inset: 15% -16% auto auto;
+  width: 76%;
+  aspect-ratio: 2.7;
+  border: 1px solid #b0b59a;
+  border-radius: 50%;
+  transform: rotate(-12deg);
+}
+.auth-ornament span:nth-child(2) {
+  transform: translateY(17%) rotate(-12deg);
+}
+.auth-ornament span:nth-child(3) {
+  transform: translateY(34%) rotate(-12deg);
+}
+.auth-panel {
+  display: grid;
+  place-items: center;
+  padding: clamp(2rem, 6vw, 6rem);
+}
+.auth-panel-inner {
+  width: min(100%, 390px);
+}
+.auth-panel h2 {
+  color: var(--forest);
+  font-size: clamp(2.45rem, 4.5vw, 4.35rem);
+  letter-spacing: -0.045em;
+  margin-bottom: 2rem;
+}
+.auth-form {
+  display: grid;
+  gap: 1.15rem;
+}
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 0.38rem;
+}
+.field label {
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+.field input,
+.field select {
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid #96a095;
+  border-radius: 2px;
+  background: var(--white);
+  color: var(--ink);
+  padding: 0.66rem 0.8rem;
+}
+.field input[aria-invalid='true'] {
+  border-color: var(--burgundy);
+}
+.password-field {
+  position: relative;
+}
+.password-field input {
+  padding-inline-end: 3.15rem;
+}
+.password-field button {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  background: transparent;
+  color: var(--forest);
+  border: 0;
+}
+.password-field button:hover {
+  background: var(--highlight);
+}
+.password-field svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.auth-form .button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 0.28rem;
+  justify-content: space-between;
+}
+.auth-switch {
+  padding-top: 1.25rem;
+  margin-top: 1.7rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.88rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.auth-switch a {
+  color: var(--forest);
+  font-weight: 700;
+  text-underline-offset: 0.2em;
+}
+.auth-message {
+  border-left: 3px solid var(--burgundy);
+  padding: 0.7rem 0.85rem;
+  background: var(--highlight);
+  color: var(--forest);
+  font-size: 0.87rem;
+  line-height: 1.5;
+}
+.session-gate {
+  padding-top: 4rem;
+  text-align: center;
+}
+@media (max-width: 740px) {
+  .auth-page {
+    display: block;
+  }
+  .auth-brand {
+    padding: 1.8rem 1.35rem 1.75rem;
+  }
+  .auth-brand .wordmark {
+    font-size: clamp(2.45rem, 8vw, 3.65rem);
+  }
+  .auth-subtitle {
+    margin-top: 0.58rem;
+  }
+  .auth-brand-copy {
+    margin-top: 1.2rem;
+    padding-top: 0.95rem;
+  }
+  .auth-brand-copy h1 {
+    max-width: 18ch;
+    font-size: clamp(1.95rem, 7.2vw, 3.15rem);
+  }
+  .auth-brand-copy p {
+    margin-top: 0.65rem;
+    font-size: 1rem;
+  }
+  .auth-ornament {
+    display: none;
+  }
+  .auth-panel {
+    padding: 1.65rem 1.35rem 2.5rem;
+  }
+  .auth-panel h2 {
+    font-size: 2.5rem;
+    margin-bottom: 1.15rem;
+  }
+}

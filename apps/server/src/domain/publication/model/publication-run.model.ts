@@ -93,6 +93,8 @@ export interface RecoveryAudit {
 
 /** Persisted checkpoints: a restarted run resumes here instead of repeating paid work. */
 export interface PublicationCheckpoint {
+  /** Which shared research jobs belong to this edition, even after preferences change. */
+  researchTopicKeys?: string[];
   selection?: SelectedArticle[];
   variantIds?: Record<string, string>;
   outlook?: OutlookReportModel;

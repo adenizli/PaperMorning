@@ -51,7 +51,7 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
       pdf: new FakePdfRenderer(),
       storage: new InMemoryFileStorage(),
       mail: new FakeMailTransport(),
-      env: { RESEARCH_HAIKU_SCREENING: 'false' },
+      env: { RESEARCH_HAIKU_SCREENING: 'false', PAPERMORNING_STUDIO_USERNAME: 'contract_reader' },
     })) as INestApplication<App>;
     await seedAnalyzedPaper(app, 'robotics');
   });
@@ -102,10 +102,32 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     conforms('GET', '/api/me', await http().get('/api/me').set('Authorization', bearer), 200);
     conforms('GET', '/api/me', await http().get('/api/me'), 401);
 
+    const studioPath = '/api/presentation/run';
+    const studio = await http().get(studioPath).set('Cookie', cookie);
+    conforms('GET', studioPath, studio, 200);
+    expect(studio.body).toMatchObject({ status: 'IDLE', research: [], issueId: null });
+    conforms('GET', studioPath, await http().get(studioPath), 401);
+    const other = {
+      username: 'studio_other',
+      email: 'studio-other@example.org',
+      password: user.password,
+    };
+    await register(other).expect(201);
+    const otherLogin = await login({ identifier: other.username, password: other.password });
+    const otherCookie = (otherLogin.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    conforms('GET', studioPath, await http().get(studioPath).set('Cookie', otherCookie), 404);
+
     conforms(
       'GET',
       '/api/preferences',
       await http().get('/api/preferences').set('Cookie', cookie),
+      200,
+    );
+    conforms('GET', '/api/preferences/catalog', await http().get('/api/preferences/catalog'), 401);
+    conforms(
+      'GET',
+      '/api/preferences/catalog',
+      await http().get('/api/preferences/catalog').set('Cookie', cookie),
       200,
     );
     const preferences = {
@@ -125,6 +147,12 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     conforms(
       'PUT',
       '/api/preferences',
+      await put().query({ preserveEmail: true }).send(preferences),
+      200,
+    );
+    conforms(
+      'PUT',
+      '/api/preferences',
       await put().send({ ...preferences, timezone: 'Not/AZone' }),
       400,
     );
@@ -139,6 +167,9 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     // A real issue from the publication pipeline (fake Claude): the frozen snapshot is current.
     const userId = (await http().get('/api/me').set('Cookie', cookie)).body.id as string;
     const prepared = await app.get(PublicationService).prepareIssue(userId, DATE);
+    const publishedStudio = await http().get(studioPath).set('Cookie', cookie);
+    conforms('GET', studioPath, publishedStudio, 200);
+    expect(publishedStudio.body).toMatchObject({ status: 'READY', currentStep: 5, selected: 1 });
     expect(prepared.outcome).toBe('READY');
     const id = prepared.issue!.id;
 
@@ -146,6 +177,22 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     conforms('GET', '/api/issues', list, 200);
     expect(list.body).toHaveLength(1);
     conforms('GET', '/api/issues', await http().get('/api/issues'), 401);
+
+    const firstPath = '/api/issues/first';
+    const first = await http().get(firstPath).set('Cookie', cookie);
+    conforms('GET', firstPath, first, 200);
+    expect(first.body).toEqual({ state: 'READY', issueId: id });
+    conforms('GET', firstPath, await http().get(firstPath), 401);
+    const start = await http().post(firstPath).set('Cookie', cookie);
+    conforms('POST', firstPath, start, 202);
+    expect(start.body).toEqual({ state: 'READY', issueId: id });
+    conforms('POST', firstPath, await http().post(firstPath), 401);
+    conforms(
+      'POST',
+      firstPath,
+      await http().post(firstPath).set('Cookie', cookie).set('Origin', 'https://evil.example'),
+      403,
+    );
 
     const issue = await http().get(`/api/issues/${id}`).set('Authorization', bearer);
     conforms('GET', '/api/issues/{id}', issue, 200);
@@ -222,6 +269,10 @@ describe('HTTP API conforms to contracts/openapi.json (e2e)', () => {
     expect(voted.body.feedback).toEqual({ a1: 1, outlook: -1 });
 
     conforms('POST', '/api/auth/logout', await http().post('/api/auth/logout'), 204);
+    for (const action of ['login', 'logout']) {
+      const path = `/api/auth/${action}`;
+      conforms('POST', path, await http().post(path).set('Origin', 'https://evil.example'), 403);
+    }
 
     // Every documented operation was exercised with its success status.
     const documented = Object.entries(contract.paths).flatMap(([path, item]) =>

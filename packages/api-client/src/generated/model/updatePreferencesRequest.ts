@@ -18,7 +18,7 @@ export interface UpdatePreferencesRequest {
   dailyEmailEnabled: boolean;
   /**
      * Full replacement of the reader's topics.
-     * @maxItems 7
+     * @maxItems 16
      */
   topics: TopicPreferenceRequest[];
 }

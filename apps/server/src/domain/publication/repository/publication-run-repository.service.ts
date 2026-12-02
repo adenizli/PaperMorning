@@ -287,6 +287,11 @@ export class PublicationRunRepositoryService {
     return entity ? toModel(entity) : null;
   }
 
+  async findLatestForUser(userId: string): Promise<PublicationRunModel | null> {
+    const entity = await this.repo.findOne({ where: { userId }, order: { issueDate: 'DESC' } });
+    return entity ? toModel(entity) : null;
+  }
+
   async findById(id: string): Promise<PublicationRunModel | null> {
     const entity = await this.repo.findOneBy({ id });
     return entity ? toModel(entity) : null;

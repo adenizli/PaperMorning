@@ -41,8 +41,14 @@ export class ArxivClient {
     if (query.arxivCategories.length === 0) return [];
     const categories = query.arxivCategories.map((c) => `cat:${c}`).join(' OR ');
     const window = `submittedDate:[${compact(query.from)}0000 TO ${compact(query.until)}2359]`;
+    const filters = [`(${categories})`, window];
+    if (query.requireKeywordMatch) {
+      if (!query.keywords.length) return [];
+      const terms = query.keywords.flatMap((keyword) => [`ti:"${keyword}"`, `abs:"${keyword}"`]);
+      filters.push(`(${terms.join(' OR ')})`);
+    }
     const params = new URLSearchParams({
-      search_query: `(${categories}) AND ${window}`,
+      search_query: filters.join(' AND '),
       sortBy: 'submittedDate',
       sortOrder: 'descending',
       max_results: String(Math.min(query.limit, 200)),

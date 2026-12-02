@@ -1,12 +1,13 @@
-import { Body, Controller, Get, Put } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, DefaultValuePipe, Get, ParseBoolPipe, Put, Query } from '@nestjs/common';
+import { ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedUser, CurrentUser } from '../../../common/http/authenticated-user';
 import { ApiAuthenticated, ApiErrors } from '../../../common/http/openapi';
+import { TOPIC_CATALOG } from '../../../common/topic/topic-catalog';
 import { UpdatePreferencesInput } from '../model/crud/update-preferences.input';
-import { DAILY_DELIVERY_LOCAL_TIME } from '../model/reader-preference.model';
+import { DAILY_DELIVERY_LOCAL_TIME, SUPPORTED_LANGUAGES } from '../model/reader-preference.model';
 import type { ReaderProfileModel } from '../model/reader-profile.model';
 import { PreferenceService } from '../service/preference.service';
-import { PreferencesResponseDto } from './dto/account.dto';
+import { PreferencesResponseDto, TopicCatalogDto } from './dto/account.dto';
 
 export type PreferencesResponse = ReaderProfileModel & { deliveryLocalTime: string };
 
@@ -27,18 +28,39 @@ export class PreferenceController {
   }
 
   @ApiOperation({
+    operationId: 'getTopicCatalog',
+    summary: 'Supported research topics and languages',
+  })
+  @ApiOkResponse({ type: TopicCatalogDto })
+  @Get('catalog')
+  catalog(): TopicCatalogDto {
+    return {
+      topics: TOPIC_CATALOG.map(({ key, labelTr }) => ({ key, labelTr })),
+      languages: [...SUPPORTED_LANGUAGES],
+    };
+  }
+
+  @ApiOperation({
     operationId: 'replacePreferences',
     summary: "Replace the reader's settings and topics (full replacement)",
   })
   @ApiOkResponse({ type: PreferencesResponseDto })
   @ApiErrors(400, 403)
+  @ApiQuery({
+    name: 'preserveEmail',
+    required: false,
+    type: Boolean,
+    description:
+      'Preserve the stored email opt-in. A new preference record keeps the default opt-out.',
+  })
   @Put()
   async replace(
     @CurrentUser() user: AuthenticatedUser,
     @Body() input: UpdatePreferencesInput,
+    @Query('preserveEmail', new DefaultValuePipe(false), ParseBoolPipe) preserveEmail: boolean,
   ): Promise<PreferencesResponse> {
     return {
-      ...(await this.preferences.replaceForUser(user.id, input)),
+      ...(await this.preferences.replaceForUser(user.id, input, preserveEmail)),
       deliveryLocalTime: DAILY_DELIVERY_LOCAL_TIME,
     };
   }

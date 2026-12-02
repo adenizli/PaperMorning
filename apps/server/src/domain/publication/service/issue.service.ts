@@ -405,6 +405,10 @@ export class IssueService {
     return this.issues.listReady(userId);
   }
 
+  findFirstReadyId(userId: string): Promise<string | null> {
+    return this.issues.findFirstReadyId(userId);
+  }
+
   /** Owned READY issue or 404 (another reader's issue is indistinguishable from a missing one). */
   async getForUser(
     userId: string,

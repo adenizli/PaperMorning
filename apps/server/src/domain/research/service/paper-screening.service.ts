@@ -44,6 +44,9 @@ export function scoreByRules(
   const raw = (categoryMatch ? 3 : 0) + 2 * titleHits + abstractHits;
   const signals = `category=${categoryMatch}, titleHits=${titleHits}, abstractHits=${abstractHits}`;
 
+  if (topic.requireKeywordMatch && titleHits === 0 && abstractHits === 0) {
+    return { verdict: 'REJECT', score: 0, reason: `No topic vocabulary (${signals})` };
+  }
   if (categoryMatch || titleHits > 0 || abstractHits >= 2) {
     return { verdict: 'ACCEPT', score: Math.min(1, raw / 6), reason: `Rule match (${signals})` };
   }

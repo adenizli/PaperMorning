@@ -1,0 +1,636 @@
+{
+  "schemaVersion": 3,
+  "publicationName": "PaperMorning",
+  "issueDate": "2026-11-28",
+  "issueNumber": 1,
+  "language": "tr",
+  "generatedAt": "2026-11-28T03:00:00.000Z",
+  "edition": {
+    "number": 1,
+    "cadence": "DAILY",
+    "coverageDays": 14,
+    "coverage": {
+      "from": "2026-11-14",
+      "until": "2026-11-28"
+    }
+  },
+  "cover": {
+    "articleKey": "a1",
+    "headline": "Bir robotun becerisi nerede başlar?",
+    "dek": "DexLink, insanın bütün hareketini kaydetmek yerine el ile nesne arasındaki kritik etkileşimleri yeniden kullanılabilir şablonlara dönüştürüyor."
+  },
+  "intro": "Bu örnek, farklı disiplinlerdeki çalışmaları hangi koşullarda ve hangi ölçütle sınandıklarına bakarak yan yana okuyor.",
+  "articles": [
+    {
+      "key": "a1",
+      "paperKey": "P1",
+      "role": "COVER",
+      "format": "FULL_PAGE",
+      "topicKey": "Robotik",
+      "topicLabel": "Robotik",
+      "priority": "HIGH",
+      "knowledgeLevel": "INTERMEDIATE",
+      "headline": "Bir robotun becerisi nerede başlar?",
+      "dek": "DexLink, insanın bütün hareketini kaydetmek yerine el ile nesne arasındaki kritik etkileşimleri yeniden kullanılabilir şablonlara dönüştürüyor.",
+      "whyItMatters": "Şablonu denetleyiciden ayırmak, aynı etkileşim tarifini başka nesnelere taşımayı kolaylaştırabilir. Bu, PaperMorning’in yöntemden çıkardığı bir uygulama hipotezidir.",
+      "body": {
+        "context": "Bir robotun nesneyle ne zaman temas ettiğini ve onu nasıl kavradığını belirlemek, yalnızca hedef konumu söylemekten daha fazlasını gerektirir. Yazarlar, çok sayıda insan gösterisi toplamanın güçlüğünü ve genel amaçlı ödül fonksiyonlarının etkileşimin ayrıntıları üzerindeki sınırlı denetimini başlangıç noktası olarak alıyor.",
+        "contribution": "Yöntem, görevdeki kritik ara konumları girdi olarak alıyor. El ile nesne arasındaki uzamsal ilişkiyi koruyan bir optimizasyon, hazır poz şablonlarını hedef nesneye uyarlıyor. Ardından uyarlanan pozlar yaklaşık bir referans yörüngeye bağlanıyor. Pekiştirmeli öğrenme, bu referansı simülasyonda geri bildirime göre komut üretebilen bir politikaya dönüştürüyor.",
+        "findings": "Yazarlar yöntemi tek ve çift elle yapılan görevlerde, hareketli parçası olan nesnelerde ve dinamik görevlerde değerlendiriyor. Şablonların farklı nesne boyutlarına, örneklerine ve kategorilerine taşınabildiğini bildiriyorlar. Özete göre yöntem, nesneye özel insan gösterileri kullanmadan yoğun referans izleyen yöntemlerin performansına ulaşıyor. Simülasyonda eğitilen politikaların ek eğitim olmaksızın gerçek sisteme aktarımı için de umut verici sonuçlar bildiriliyor.",
+        "limitations": "Özet, gerçek sisteme aktarım için görev başına başarı oranı vermiyor. Simülasyondaki karşılaştırma ile gerçek sistemdeki aktarım bulgusu bu yüzden ayrı okunmalı."
+      },
+      "keyFigures": [],
+      "glossary": [],
+      "teaser": "DexLink, insanın bütün hareketini kaydetmek yerine el ile nesne arasındaki kritik etkileşimleri yeniden kullanılabilir şablonlara dönüştürüyor.",
+      "sections": [
+        {
+          "key": "problem",
+          "heading": "Bağlam",
+          "body": "Bir robotun nesneyle ne zaman temas ettiğini ve onu nasıl kavradığını belirlemek, yalnızca hedef konumu söylemekten daha fazlasını gerektirir. Yazarlar, çok sayıda insan gösterisi toplamanın güçlüğünü ve genel amaçlı ödül fonksiyonlarının etkileşimin ayrıntıları üzerindeki sınırlı denetimini başlangıç noktası olarak alıyor."
+        },
+        {
+          "key": "new",
+          "heading": "Katkı",
+          "body": "Yöntem, görevdeki kritik ara konumları girdi olarak alıyor. El ile nesne arasındaki uzamsal ilişkiyi koruyan bir optimizasyon, hazır poz şablonlarını hedef nesneye uyarlıyor. Ardından uyarlanan pozlar yaklaşık bir referans yörüngeye bağlanıyor. Pekiştirmeli öğrenme, bu referansı simülasyonda geri bildirime göre komut üretebilen bir politikaya dönüştürüyor."
+        },
+        {
+          "key": "evidence",
+          "heading": "Bulgular",
+          "body": "Yazarlar yöntemi tek ve çift elle yapılan görevlerde, hareketli parçası olan nesnelerde ve dinamik görevlerde değerlendiriyor. Şablonların farklı nesne boyutlarına, örneklerine ve kategorilerine taşınabildiğini bildiriyorlar. Özete göre yöntem, nesneye özel insan gösterileri kullanmadan yoğun referans izleyen yöntemlerin performansına ulaşıyor. Simülasyonda eğitilen politikaların ek eğitim olmaksızın gerçek sisteme aktarımı için de umut verici sonuçlar bildiriliyor."
+        },
+        {
+          "key": "limits",
+          "heading": "Kanıtın sınırları",
+          "body": "Özet, gerçek sisteme aktarım için görev başına başarı oranı vermiyor. Simülasyondaki karşılaştırma ile gerçek sistemdeki aktarım bulgusu bu yüzden ayrı okunmalı."
+        }
+      ],
+      "source": {
+        "title": "DexLink: Synthesizing Dexterous Behaviors from Chained Hand-object Poses",
+        "authors": ["Meenal Parakh", "Deep Patel", "Beining Han", "Jia Deng"],
+        "publishedAt": "2026-11-25",
+        "venue": "arXiv",
+        "publicationStatus": "PREPRINT",
+        "coverage": "ABSTRACT_ONLY",
+        "references": [
+          {
+            "kind": "LANDING",
+            "label": "Özgün özet",
+            "url": "https://arxiv.org/abs/2611.34936v1"
+          }
+        ]
+      },
+      "provenance": {
+        "analysisId": "qa-analysis-1",
+        "variantId": "qa-variant-1",
+        "paperId": "qa-paper-1",
+        "paperVersionId": "qa-paper-version-1"
+      }
+    },
+    {
+      "key": "a2",
+      "paperKey": "P2",
+      "role": "FEATURE",
+      "format": "FULL_PAGE",
+      "topicKey": "Enerji ve malzeme",
+      "topicLabel": "Enerji ve malzeme",
+      "priority": "HIGH",
+      "knowledgeLevel": "INTERMEDIATE",
+      "headline": "Bataryada farkı yüzeyin şekli yaratabilir",
+      "dek": "Lityum ile seramik elektrolit arasındaki dalgalı yüzey, katı hâl hücresinin deşarj sırasında temasını daha iyi korumasını sağlıyor.",
+      "whyItMatters": "Sonuçlar, malzeme seçiminin yanında arayüz geometrisinin de belirli deşarj koşullarında sınanabilecek bir tasarım değişkeni olduğunu gösteriyor.",
+      "body": {
+        "context": "Lityum katı elektrolitten ayrıldığında arayüzde boşluklar gelişebilir. Deşarj sırasında oluşan bu boşluklar, hücrenin sağlayabileceği akımı sınırlar. Yazarlar arayüz geometrisinin etkisini inceliyor.",
+        "contribution": "Çalışma, düz arayüzü yumurta kutusu biçiminde girinti ve çıkıntılar içeren bir geometriyle karşılaştırıyor. Değerlendirme, boşluk oluşmaya başlayan akımı, darbeli yükleri ve sürüş profilinden türetilen deşarjı kapsıyor.",
+        "findings": "Yazarlar, 2 MPa basınç ve 30 °C sıcaklık altında boşluk oluşumunun başladığı akım yoğunluğunun düz arayüzde 0,2 mA/cm², desenli arayüzde 2 mA/cm² olduğunu bildiriyor. Desenli arayüz boşluk büyümesini ve buna bağlı gerilim polarizasyonunu bastırıyor. Desen, ince katı elektrolitli tam hücre karşılaştırmasında da avantajını koruyor.",
+        "limitations": "Yazarlar, desenin boşluk oluşumunu tamamen ortadan kaldırmadığını bildiriyor. Ölçülen eşik, özette belirtilen sıcaklık ve basınçta geçerli."
+      },
+      "keyFigures": [
+        {
+          "value": "2 mA/cm²",
+          "label": "Desenli yüzeyde boşluk oluşum eşiği, 30 °C ve 2 MPa"
+        }
+      ],
+      "glossary": [],
+      "teaser": "Lityum ile seramik elektrolit arasındaki dalgalı yüzey, katı hâl hücresinin deşarj sırasında temasını daha iyi korumasını sağlıyor.",
+      "sections": [
+        {
+          "key": "problem",
+          "heading": "Bağlam",
+          "body": "Lityum katı elektrolitten ayrıldığında arayüzde boşluklar gelişebilir. Deşarj sırasında oluşan bu boşluklar, hücrenin sağlayabileceği akımı sınırlar. Yazarlar arayüz geometrisinin etkisini inceliyor."
+        },
+        {
+          "key": "new",
+          "heading": "Katkı",
+          "body": "Çalışma, düz arayüzü yumurta kutusu biçiminde girinti ve çıkıntılar içeren bir geometriyle karşılaştırıyor. Değerlendirme, boşluk oluşmaya başlayan akımı, darbeli yükleri ve sürüş profilinden türetilen deşarjı kapsıyor."
+        },
+        {
+          "key": "evidence",
+          "heading": "Bulgular",
+          "body": "Yazarlar, 2 MPa basınç ve 30 °C sıcaklık altında boşluk oluşumunun başladığı akım yoğunluğunun düz arayüzde 0,2 mA/cm², desenli arayüzde 2 mA/cm² olduğunu bildiriyor. Desenli arayüz boşluk büyümesini ve buna bağlı gerilim polarizasyonunu bastırıyor. Desen, ince katı elektrolitli tam hücre karşılaştırmasında da avantajını koruyor."
+        },
+        {
+          "key": "limits",
+          "heading": "Kanıtın sınırları",
+          "body": "Yazarlar, desenin boşluk oluşumunu tamamen ortadan kaldırmadığını bildiriyor. Ölçülen eşik, özette belirtilen sıcaklık ve basınçta geçerli."
+        }
+      ],
+      "source": {
+        "title": "Contouring mitigates voiding at the lithium/ceramic electrolyte interface on discharging solid-state batteries",
+        "authors": [
+          "Shengming Zhang",
+          "Bingkun Hu",
+          "Dominic L. R. Melvin",
+          "Dominic Spencer-Jolly",
+          "Xiangwen Gao",
+          "Longlong Wang",
+          "Lechen Yang",
+          "Charles W. Monroe",
+          "Peter G. Bruce"
+        ],
+        "publishedAt": "2026-11-23",
+        "venue": "Nature Energy",
+        "publicationStatus": "PEER_REVIEWED",
+        "coverage": "ABSTRACT_ONLY",
+        "references": [
+          {
+            "kind": "LANDING",
+            "label": "Özgün özet",
+            "url": "https://doi.org/10.1038/s41560-026-02172-w"
+          }
+        ]
+      },
+      "provenance": {
+        "analysisId": "qa-analysis-2",
+        "variantId": "qa-variant-2",
+        "paperId": "qa-paper-2",
+        "paperVersionId": "qa-paper-version-2"
+      }
+    },
+    {
+      "key": "a3",
+      "paperKey": "P3",
+      "role": "FEATURE",
+      "format": "FULL_PAGE",
+      "topicKey": "Yapay zekâ",
+      "topicLabel": "Yapay zekâ",
+      "priority": "HIGH",
+      "knowledgeLevel": "INTERMEDIATE",
+      "headline": "Robotu yöneten modelleri birleştirmek",
+      "dek": "X-Harness çalışması, görsel akıl yürütme ile hassas hareket kontrolünün nasıl bağlandığını benzetimde karşılaştırıyor.",
+      "whyItMatters": "Editoryal yorum: Aynı modelleri kullanan iki sistem karşılaştırılırken, modeller arasındaki politika kodunu sabit tutmak veya etkisini ayrı ölçmek gerekebilir.",
+      "body": {
+        "context": "Görsel dil modelleri sahneyi yorumlayabiliyor, ancak özet hassas kavrayış pozlarını tahmin etmede zorlandıklarını belirtiyor. Hareketi doğrudan üreten modeller eğitim görevlerinde akıcı denetim sağlarken, yazarlar ortam değişikliklerini ve uzun süreli bellek gereksinimini ayrı sorunlar olarak ele alıyor.",
+        "contribution": "Ekip, iki model ailesi arasındaki bağlantıyı kuran politika kodunu ve araçları değiştirerek bir tasarım taraması yapıyor. Denemeler, görsel dil modelinin ürettiği kodun nasıl yapılandırıldığını ve hangi aşamada devreye girdiğini de karşılaştırıyor.",
+        "findings": "Yazarlar sekiz simülasyon kıyaslamasında 470.000’den fazla deneme yaptıklarını bildiriyor. X-Harness adını verdikleri düzenekte model ağırlıklarını değiştirmeden, bellek, akıl yürütme ve dağılım değişimi içeren değerlendirmelerde temel politikalara göre en çok 42,8 puanlık artış rapor ediyorlar.",
+        "limitations": "Bildirilen tarama simülasyon kıyaslamalarına dayanıyor. Özet, aynı kazanımın gerçek robotlara taşındığını bildirmiyor."
+      },
+      "keyFigures": [
+        {
+          "value": "470.000’den fazla",
+          "label": "Simülasyon kıyaslamalarındaki deneme"
+        }
+      ],
+      "glossary": [],
+      "teaser": "X-Harness çalışması, görsel akıl yürütme ile hassas hareket kontrolünün nasıl bağlandığını benzetimde karşılaştırıyor.",
+      "sections": [
+        {
+          "key": "problem",
+          "heading": "Bağlam",
+          "body": "Görsel dil modelleri sahneyi yorumlayabiliyor, ancak özet hassas kavrayış pozlarını tahmin etmede zorlandıklarını belirtiyor. Hareketi doğrudan üreten modeller eğitim görevlerinde akıcı denetim sağlarken, yazarlar ortam değişikliklerini ve uzun süreli bellek gereksinimini ayrı sorunlar olarak ele alıyor."
+        },
+        {
+          "key": "new",
+          "heading": "Katkı",
+          "body": "Ekip, iki model ailesi arasındaki bağlantıyı kuran politika kodunu ve araçları değiştirerek bir tasarım taraması yapıyor. Denemeler, görsel dil modelinin ürettiği kodun nasıl yapılandırıldığını ve hangi aşamada devreye girdiğini de karşılaştırıyor."
+        },
+        {
+          "key": "evidence",
+          "heading": "Bulgular",
+          "body": "Yazarlar sekiz simülasyon kıyaslamasında 470.000’den fazla deneme yaptıklarını bildiriyor. X-Harness adını verdikleri düzenekte model ağırlıklarını değiştirmeden, bellek, akıl yürütme ve dağılım değişimi içeren değerlendirmelerde temel politikalara göre en çok 42,8 puanlık artış rapor ediyorlar."
+        },
+        {
+          "key": "limits",
+          "heading": "Kanıtın sınırları",
+          "body": "Bildirilen tarama simülasyon kıyaslamalarına dayanıyor. Özet, aynı kazanımın gerçek robotlara taşındığını bildirmiyor."
+        }
+      ],
+      "source": {
+        "title": "Toward Agentic Robotics: A Large-Scale Study of Harness Design for Robot-Use Agents",
+        "authors": [
+          "Yuxiang Lai",
+          "Jike Zhong",
+          "Yu-Jhe Li",
+          "Lan Wang",
+          "Chengzhi Liu",
+          "Youbao Tang",
+          "Ming Li",
+          "Xi Xiao",
+          "Xiaofeng Yang",
+          "Liang Zhao",
+          "Zheda Mai",
+          "Ruixi Fan"
+        ],
+        "publishedAt": "2026-11-25",
+        "venue": "arXiv",
+        "publicationStatus": "PREPRINT",
+        "coverage": "ABSTRACT_ONLY",
+        "references": [
+          {
+            "kind": "LANDING",
+            "label": "Özgün özet",
+            "url": "https://arxiv.org/abs/2611.34778v1"
+          }
+        ]
+      },
+      "provenance": {
+        "analysisId": "qa-analysis-3",
+        "variantId": "qa-variant-3",
+        "paperId": "qa-paper-3",
+        "paperVersionId": "qa-paper-version-3"
+      }
+    },
+    {
+      "key": "a4",
+      "paperKey": "P4",
+      "role": "BRIEF",
+      "format": "HALF_PAGE",
+      "topicKey": "Yapay zekâ",
+      "topicLabel": "Yapay zekâ",
+      "priority": "HIGH",
+      "knowledgeLevel": "INTERMEDIATE",
+      "headline": "Dil modeli kendi ağırlıklarını düzenliyor",
+      "dek": "Ön baskı, kendi ağırlıklarına ve puanlanmış yanıtlara erişen bir dil modelinin eğitim gradyanı kullanmadan parametre düzenlemesi önerebildiğini bildiriyor.",
+      "whyItMatters": "Editoryal yorum: Kalıcı ağırlık değişikliklerini değerlendirmek için düzenleme sırasında kullanılan veriyle sonuç ölçümünü ayırmak önem kazanıyor.",
+      "body": {
+        "context": null,
+        "contribution": null,
+        "findings": "Yazarlar, denenen en büyük modelin kendi düzenlemesinden sonra daha önce görmediği sorularda 6,6 puan daha yüksek doğruluk elde ettiğini bildiriyor. Model, pratik sorularda sınadığı düzenlemeler arasından uygun olanları kabul ediyor.",
+        "limitations": "Yazarlar, aynı ailenin küçük modellerinde aynı başarıyı bildirmiyor. Özet, bu sonucun başka model ailelerine genellenebileceğini göstermiyor."
+      },
+      "keyFigures": [],
+      "glossary": [],
+      "teaser": "Ön baskı, kendi ağırlıklarına ve puanlanmış yanıtlara erişen bir dil modelinin eğitim gradyanı kullanmadan parametre düzenlemesi önerebildiğini bildiriyor.",
+      "sections": [
+        {
+          "key": "evidence",
+          "heading": "Bulgular",
+          "body": "Yazarlar, denenen en büyük modelin kendi düzenlemesinden sonra daha önce görmediği sorularda 6,6 puan daha yüksek doğruluk elde ettiğini bildiriyor. Model, pratik sorularda sınadığı düzenlemeler arasından uygun olanları kabul ediyor."
+        },
+        {
+          "key": "limits",
+          "heading": "Kanıtın sınırları",
+          "body": "Yazarlar, aynı ailenin küçük modellerinde aynı başarıyı bildirmiyor. Özet, bu sonucun başka model ailelerine genellenebileceğini göstermiyor."
+        }
+      ],
+      "source": {
+        "title": "Language Models Can Rewrite Their Own Weights",
+        "authors": [
+          "Jiajun Fan",
+          "Neil He",
+          "Changyi Yang",
+          "Andy Mao",
+          "Xi Zhu",
+          "Chaoran Cheng",
+          "Kaiqu Liang",
+          "Shuaike Shen",
+          "Zetian Li",
+          "Ruihan Guo",
+          "Ge Liu"
+        ],
+        "publishedAt": "2026-11-18",
+        "venue": "arXiv",
+        "publicationStatus": "PREPRINT",
+        "coverage": "ABSTRACT_ONLY",
+        "references": [
+          {
+            "kind": "LANDING",
+            "label": "Özgün özet",
+            "url": "https://arxiv.org/abs/2611.21885v2"
+          }
+        ]
+      },
+      "provenance": {
+        "analysisId": "qa-analysis-4",
+        "variantId": "qa-variant-4",
+        "paperId": "qa-paper-4",
+        "paperVersionId": "qa-paper-version-4"
+      }
+    },
+    {
+      "key": "a5",
+      "paperKey": "P5",
+      "role": "BRIEF",
+      "format": "HALF_PAGE",
+      "topicKey": "Kuantum teknolojileri",
+      "topicLabel": "Kuantum teknolojileri",
+      "priority": "HIGH",
+      "knowledgeLevel": "INTERMEDIATE",
+      "headline": "Kuantum bilgiyi daha uzun yaşatmak",
+      "dek": "Araştırmacılar, bir mikrodalga boşluğunda kodlanan mantıksal kübiti foton kaybına karşı otonom hata düzeltmeyle koruyor.",
+      "whyItMatters": "Karşılaştırma, hata düzeltmenin kendi içindeki kazanımı, sistemdeki en dayanıklı fiziksel seçenekle ilişkilendiriyor.",
+      "body": {
+        "context": null,
+        "contribution": null,
+        "findings": "Korunan kübitin ömrü yaklaşık 2,0 ms. Yazarlar, bunun aynı sistemdeki en iyi fiziksel kübitten %18 uzun olduğunu ve düzenekle küçük bir frekans kaymasını ölçtüklerini bildiriyor.",
+        "limitations": "Ömür karşılaştırması aynı deney sistemine ait. Özet, protokolün başka donanımlardaki başarısını bildirmiyor."
+      },
+      "keyFigures": [],
+      "glossary": [],
+      "teaser": "Araştırmacılar, bir mikrodalga boşluğunda kodlanan mantıksal kübiti foton kaybına karşı otonom hata düzeltmeyle koruyor.",
+      "sections": [
+        {
+          "key": "evidence",
+          "heading": "Bulgular",
+          "body": "Korunan kübitin ömrü yaklaşık 2,0 ms. Yazarlar, bunun aynı sistemdeki en iyi fiziksel kübitten %18 uzun olduğunu ve düzenekle küçük bir frekans kaymasını ölçtüklerini bildiriyor."
+        },
+        {
+          "key": "limits",
+          "heading": "Kanıtın sınırları",
+          "body": "Ömür karşılaştırması aynı deney sistemine ait. Özet, protokolün başka donanımlardaki başarısını bildirmiyor."
+        }
+      ],
+      "source": {
+        "title": "Extending qubit lifetime beyond break-even and enhancing quantum sensing by autonomous quantum error correction",
+        "authors": [
+          "Zhongchu Ni",
+          "Ling Hu",
+          "Yanyan Cai",
+          "Libo Zhang",
+          "Jiasheng Mai",
+          "Xiaowei Deng",
+          "Pan Zheng",
+          "Song Liu",
+          "Shi-Biao Zheng",
+          "Yuan Xu",
+          "Dapeng Yu"
+        ],
+        "publishedAt": "2026-11-16",
+        "venue": "Nature Physics",
+        "publicationStatus": "PEER_REVIEWED",
+        "coverage": "ABSTRACT_ONLY",
+        "references": [
+          {
+            "kind": "LANDING",
+            "label": "Özgün özet",
+            "url": "https://doi.org/10.1038/s41567-026-03493-z"
+          }
+        ]
+      },
+      "provenance": {
+        "analysisId": "qa-analysis-5",
+        "variantId": "qa-variant-5",
+        "paperId": "qa-paper-5",
+        "paperVersionId": "qa-paper-version-5"
+      }
+    },
+    {
+      "key": "a6",
+      "paperKey": "P6",
+      "role": "BRIEF",
+      "format": "HALF_PAGE",
+      "topicKey": "Robotik",
+      "topicLabel": "Robotik",
+      "priority": "HIGH",
+      "knowledgeLevel": "INTERMEDIATE",
+      "headline": "Robot değişen koridorda yerini nasıl bulur?",
+      "dek": "MERLoc, robotun yeni görüntüsünü karşılaştıracağı referansları görünüş benzerliği yerine tahmini konum ve bakış yönüyle seçiyor.",
+      "whyItMatters": "Editoryal yorum: İnsanların hareket ettiği ve nesnelerin yeri değişen ortamlarda doğru referansı seçmek, konum kestirimi kalitesini belirleyen ayrı bir tasarım kararı olabilir.",
+      "body": {
+        "context": null,
+        "contribution": null,
+        "findings": "Yazarlar, gerçek veride denenmiş on konumlandırıcı ve veri bölümü kombinasyonunun dokuzunda konum RMSE’sinde %15–60 azalma bildiriyor. Referans görüntüler üç boyutlu taramadan önceden üretiliyor.",
+        "limitations": "Kalan kombinasyonun sonucu özette belirtilmiyor. Karşılaştırma, bir konum ön bilgisi olan durumları kapsıyor."
+      },
+      "keyFigures": [],
+      "glossary": [],
+      "teaser": "MERLoc, robotun yeni görüntüsünü karşılaştıracağı referansları görünüş benzerliği yerine tahmini konum ve bakış yönüyle seçiyor.",
+      "sections": [
+        {
+          "key": "evidence",
+          "heading": "Bulgular",
+          "body": "Yazarlar, gerçek veride denenmiş on konumlandırıcı ve veri bölümü kombinasyonunun dokuzunda konum RMSE’sinde %15–60 azalma bildiriyor. Referans görüntüler üç boyutlu taramadan önceden üretiliyor."
+        },
+        {
+          "key": "limits",
+          "heading": "Kanıtın sınırları",
+          "body": "Kalan kombinasyonun sonucu özette belirtilmiyor. Karşılaştırma, bir konum ön bilgisi olan durumları kapsıyor."
+        }
+      ],
+      "source": {
+        "title": "MERLoc: Robust Robot Localization in Dynamic Environments with Pose-Based Retrieval over 3D Gaussian Splatting References",
+        "authors": [
+          "Michael Baumgartner",
+          "Dario Mylonopoulos",
+          "Sammy Christen",
+          "Markus Gross",
+          "Moritz Bacher"
+        ],
+        "publishedAt": "2026-11-25",
+        "venue": "arXiv",
+        "publicationStatus": "PREPRINT",
+        "coverage": "ABSTRACT_ONLY",
+        "references": [
+          {
+            "kind": "LANDING",
+            "label": "Özgün özet",
+            "url": "https://arxiv.org/abs/2611.34932v1"
+          }
+        ]
+      },
+      "provenance": {
+        "analysisId": "qa-analysis-6",
+        "variantId": "qa-variant-6",
+        "paperId": "qa-paper-6",
+        "paperVersionId": "qa-paper-version-6"
+      }
+    }
+  ],
+  "outlook": {
+    "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+    "title": "Ufuk Raporu",
+    "mode": "CROSS_STUDY",
+    "synthesis": {
+      "statement": "Bu örnek, farklı disiplinlerdeki çalışmaları hangi koşullarda ve hangi ölçütle sınandıklarına bakarak yan yana okuyor.",
+      "paperKeys": ["P1", "P2", "P3", "P4", "P5", "P6"]
+    },
+    "weekOverview": {
+      "statement": "Bu örnek, farklı disiplinlerdeki çalışmaları hangi koşullarda ve hangi ölçütle sınandıklarına bakarak yan yana okuyor.",
+      "paperKeys": ["P1", "P2", "P3", "P4", "P5", "P6"]
+    },
+    "emergingDirections": [
+      {
+        "statement": "Nesne şablonlarını görevden bağımsız sınamak aktarımın sınırlarını belirlemeye yardımcı olabilir.",
+        "kind": "HYPOTHESIS",
+        "evidenceStrength": "LIMITED",
+        "paperKeys": ["P1"]
+      }
+    ],
+    "evidence": [
+      {
+        "statement": "DexLink, insanın bütün hareketini kaydetmek yerine el ile nesne arasındaki kritik etkileşimleri yeniden kullanılabilir şablonlara dönüştürüyor.",
+        "paperKeys": ["P1"]
+      },
+      {
+        "statement": "Lityum ile seramik elektrolit arasındaki dalgalı yüzey, katı hâl hücresinin deşarj sırasında temasını daha iyi korumasını sağlıyor.",
+        "paperKeys": ["P2"]
+      },
+      {
+        "statement": "X-Harness çalışması, görsel akıl yürütme ile hassas hareket kontrolünün nasıl bağlandığını benzetimde karşılaştırıyor.",
+        "paperKeys": ["P3"]
+      },
+      {
+        "statement": "Ön baskı, kendi ağırlıklarına ve puanlanmış yanıtlara erişen bir dil modelinin eğitim gradyanı kullanmadan parametre düzenlemesi önerebildiğini bildiriyor.",
+        "paperKeys": ["P4"]
+      },
+      {
+        "statement": "Araştırmacılar, bir mikrodalga boşluğunda kodlanan mantıksal kübiti foton kaybına karşı otonom hata düzeltmeyle koruyor.",
+        "paperKeys": ["P5"]
+      },
+      {
+        "statement": "MERLoc, robotun yeni görüntüsünü karşılaştıracağı referansları görünüş benzerliği yerine tahmini konum ve bakış yönüyle seçiyor.",
+        "paperKeys": ["P6"]
+      }
+    ],
+    "inferences": [],
+    "contrasts": [],
+    "academicOpportunities": [
+      {
+        "question": "Bir el-nesne şablonu hangi nesne değişimlerine dayanır?",
+        "hypothesis": "Benzer temas geometrisine sahip nesnelerde ilk ayar ihtiyacı azalabilir.",
+        "firstExperiment": "Şablonu önceden görülmemiş nesnelerde, aynı görev koşulları altında yeniden sınayın.",
+        "metrics": ["Başarılı görev oranı", "Başarısız temas türleri"],
+        "risks": "Simülasyon ve gerçek sistemin temas dinamikleri farklı olabilir.",
+        "paperKeys": ["P1"]
+      }
+    ],
+    "industryOpportunities": [],
+    "development": {
+      "direction": "Bildirimleri kullanılan karşılaştırma tabanıyla birlikte değerlendirmek, sonraki bağımsız deneyleri daha açık tarif etmeye yardımcı olabilir.",
+      "uncertainties": ["Tam metin veya ek veri incelenmedi."],
+      "falsifiers": ["Önceden görülmemiş nesnelerde şablonun yeniden kullanılamaması."]
+    },
+    "nextStep": {
+      "action": "Bir görev ve nesne değişimi için bağımsız tekrar protokolü yazın.",
+      "measure": "Önceden belirlenmiş görev başarısı"
+    },
+    "insufficientEvidence": {
+      "academic": null,
+      "industry": "Özetler bir saha pilotu önermek için yeterli değil.",
+      "synthesis": null
+    },
+    "teaser": "Bağımsız bir tekrar, robot etkileşim şablonlarının aktarım sınırını ölçebilir.",
+    "model": "qa-offline",
+    "promptVersion": "outlook-v4"
+  },
+  "frontPage": {
+    "lead": {
+      "articleKey": "a1",
+      "paperKey": "P1",
+      "format": "FULL_PAGE",
+      "topicLabel": "Robotik",
+      "headline": "Bir robotun becerisi nerede başlar?",
+      "teaser": "DexLink, insanın bütün hareketini kaydetmek yerine el ile nesne arasındaki kritik etkileşimleri yeniden kullanılabilir şablonlara dönüştürüyor."
+    },
+    "stories": [
+      {
+        "articleKey": "a2",
+        "paperKey": "P2",
+        "format": "FULL_PAGE",
+        "topicLabel": "Enerji ve malzeme",
+        "headline": "Bataryada farkı yüzeyin şekli yaratabilir",
+        "teaser": "Lityum ile seramik elektrolit arasındaki dalgalı yüzey, katı hâl hücresinin deşarj sırasında temasını daha iyi korumasını sağlıyor."
+      },
+      {
+        "articleKey": "a3",
+        "paperKey": "P3",
+        "format": "FULL_PAGE",
+        "topicLabel": "Yapay zekâ",
+        "headline": "Robotu yöneten modelleri birleştirmek",
+        "teaser": "X-Harness çalışması, görsel akıl yürütme ile hassas hareket kontrolünün nasıl bağlandığını benzetimde karşılaştırıyor."
+      },
+      {
+        "articleKey": "a4",
+        "paperKey": "P4",
+        "format": "HALF_PAGE",
+        "topicLabel": "Yapay zekâ",
+        "headline": "Dil modeli kendi ağırlıklarını düzenliyor",
+        "teaser": "Ön baskı, kendi ağırlıklarına ve puanlanmış yanıtlara erişen bir dil modelinin eğitim gradyanı kullanmadan parametre düzenlemesi önerebildiğini bildiriyor."
+      },
+      {
+        "articleKey": "a5",
+        "paperKey": "P5",
+        "format": "HALF_PAGE",
+        "topicLabel": "Kuantum teknolojileri",
+        "headline": "Kuantum bilgiyi daha uzun yaşatmak",
+        "teaser": "Araştırmacılar, bir mikrodalga boşluğunda kodlanan mantıksal kübiti foton kaybına karşı otonom hata düzeltmeyle koruyor."
+      },
+      {
+        "articleKey": "a6",
+        "paperKey": "P6",
+        "format": "HALF_PAGE",
+        "topicLabel": "Robotik",
+        "headline": "Robot değişen koridorda yerini nasıl bulur?",
+        "teaser": "MERLoc, robotun yeni görüntüsünü karşılaştıracağı referansları görünüş benzerliği yerine tahmini konum ve bakış yönüyle seçiyor."
+      }
+    ],
+    "overview": {
+      "statement": "Bu örnek, farklı disiplinlerdeki çalışmaları hangi koşullarda ve hangi ölçütle sınandıklarına bakarak yan yana okuyor.",
+      "paperKeys": ["P1", "P2", "P3", "P4", "P5", "P6"]
+    },
+    "outlookTeaser": "Bağımsız bir tekrar, robot etkileşim şablonlarının aktarım sınırını ölçebilir.",
+    "figures": [
+      {
+        "value": "2 mA/cm²",
+        "label": "Desenli yüzeyde boşluk oluşum eşiği, 30 °C ve 2 MPa",
+        "articleKey": "a2",
+        "paperKey": "P2"
+      },
+      {
+        "value": "470.000’den fazla",
+        "label": "Simülasyon kıyaslamalarındaki deneme",
+        "articleKey": "a3",
+        "paperKey": "P3"
+      }
+    ]
+  },
+  "toc": [
+    {
+      "key": "a1",
+      "title": "Bir robotun becerisi nerede başlar?",
+      "kind": "ARTICLE"
+    },
+    {
+      "key": "a2",
+      "title": "Bataryada farkı yüzeyin şekli yaratabilir",
+      "kind": "ARTICLE"
+    },
+    {
+      "key": "a3",
+      "title": "Robotu yöneten modelleri birleştirmek",
+      "kind": "ARTICLE"
+    },
+    {
+      "key": "a4",
+      "title": "Dil modeli kendi ağırlıklarını düzenliyor",
+      "kind": "ARTICLE"
+    },
+    {
+      "key": "a5",
+      "title": "Kuantum bilgiyi daha uzun yaşatmak",
+      "kind": "ARTICLE"
+    },
+    {
+      "key": "a6",
+      "title": "Robot değişen koridorda yerini nasıl bulur?",
+      "kind": "ARTICLE"
+    },
+    {
+      "key": "outlook",
+      "title": "Ufuk Raporu",
+      "kind": "OUTLOOK"
+    }
+  ],
+  "editorialNotes": [
+    "Yayın öncesi dizgi örneği. Yazılar makale özetleri ve yayın bilgileri üzerinden hazırlandı."
+  ]
+}

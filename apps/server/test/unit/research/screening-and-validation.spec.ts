@@ -28,6 +28,51 @@ describe('rule screening', () => {
     ).toBe('ACCEPT');
   });
 
+  it('requires an RF signal even within a broad arXiv category', () => {
+    const rf = findTopic('radio-frequency')!;
+    expect(
+      scoreByRules(rf, {
+        title: 'A speech enhancement benchmark',
+        abstract: longAbstract('Noise suppression in voice recordings.'),
+        categories: ['eess.SP'],
+      }).verdict,
+    ).toBe('REJECT');
+    expect(
+      scoreByRules(rf, {
+        title: 'Microwave antenna measurements',
+        abstract: longAbstract('We measure losses in a radio-frequency circuit.'),
+        categories: ['eess.SP'],
+      }).verdict,
+    ).toBe('ACCEPT');
+  });
+
+  it.each([
+    [
+      'wireless-networking',
+      'cs.NI',
+      'Wireless communication under variable load',
+      'Caching strategies for wired data centers',
+    ],
+    [
+      'embedded-edge-computing',
+      'cs.AR',
+      'Embedded inference on a microcontroller',
+      'Cache coherence on workstation processors',
+    ],
+    [
+      'satellite-remote-sensing',
+      'eess.IV',
+      'Satellite imagery for Earth observation',
+      'Low-light indoor video enhancement',
+    ],
+  ])('keeps %s focused within %s', (topicKey, category, relevant, unrelated) => {
+    const topic = findTopic(topicKey)!;
+    const metadata = { abstract: longAbstract('We evaluate a benchmark.'), categories: [category] };
+    expect(topic.arxivCategories).toContain(category);
+    expect(scoreByRules(topic, { ...metadata, title: relevant }).verdict).toBe('ACCEPT');
+    expect(scoreByRules(topic, { ...metadata, title: unrelated }).verdict).toBe('REJECT');
+  });
+
   it('marks a single weak abstract mention as ambiguous rather than discarding it', () => {
     const result = scoreByRules(robotics, {
       title: 'Materials study',
