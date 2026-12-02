@@ -37,6 +37,13 @@ export class ResearchService {
     return results;
   }
 
+  async observeDailyRuns(topicKeys: string[], runDate: string): Promise<ResearchRunModel[]> {
+    const jobs = await Promise.all(
+      topicKeys.map((topicKey) => this.runs.findByKey(`daily:${topicKey}:${runDate}`)),
+    );
+    return jobs.filter((job): job is ResearchRunModel => job !== null);
+  }
+
   async runTopic(topicKey: string, request: DailyResearchRequest): Promise<ResearchRunModel> {
     const topic = findTopic(topicKey);
     if (!topic) throw new Error(`Unsupported topic key: ${topicKey}`);
@@ -124,6 +131,7 @@ export class ResearchService {
               return await this.runs.fail(run.id, token, [...run.errors, ...errors]);
             }
           }
+          run = await this.runs.checkpoint(run.id, token, { counts }, leaseSeconds);
         }
       }
       return await this.runs.complete(run.id, token, counts, [...run.errors, ...errors]);

@@ -1262,6 +1262,10 @@ export class PublicationService {
     if (!checkpoint.selection) {
       // Research may run for minutes; the background heartbeat keeps the run lease alive.
       await lease.assertHeld();
+      if (checkpoint.researchTopicKeys?.join(',') !== topicKeys.join(',')) {
+        checkpoint.researchTopicKeys = topicKeys;
+        run = await lease.checkpoint(PublicationStage.SELECTING, checkpoint);
+      }
       await this.refreshResearch(topicKeys, issueDate, lease);
       // The editorial coverage window (research the edition covers), not the cadence.
       const { publication } = this.config;

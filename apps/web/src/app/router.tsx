@@ -48,6 +48,12 @@ const router = createBrowserRouter([
             element: <RequireSession />,
             children: [
               {
+                path: '/sunum/akis',
+                lazy: async () => ({
+                  Component: (await import('../features/studio/studio-page')).StudioPage,
+                }),
+              },
+              {
                 element: <ReaderLayout />,
                 children: [
                   { index: true, element: <IssueCoverPage home /> },

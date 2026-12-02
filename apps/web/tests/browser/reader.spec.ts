@@ -40,6 +40,69 @@ async function capture(page: Page, info: TestInfo, label: string) {
 const lead = current.content.articles[0];
 const third = current.content.articles[2];
 
+test('steps through a private rehearsal, follows live progress and denies another reader', async ({
+  page,
+}, info) => {
+  const { state } = await fixtureApi(page);
+  await page.goto('/sunum/akis');
+  await login(page);
+  await expect(page.getByRole('heading', { name: lead.source.title })).toBeVisible();
+  await page.getByRole('button', { name: 'Sonraki adım' }).click();
+  await expect(
+    page.getByText(`Yayımlanan seçkide ${current.content.articles.length} araştırma var.`),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '5 Ufuk Raporu' }).click();
+  await expect(page.getByText(current.content.outlook.synthesis.statement)).toBeVisible();
+  await noOverflow(page);
+
+  state.studio = {
+    status: 'RUNNING',
+    currentStep: 0,
+    date: current.issueDate,
+    updatedAt: new Date().toISOString(),
+    research: [
+      {
+        topic: 'Robotik',
+        stage: 'SCREENING',
+        status: 'RUNNING',
+        discovered: 12,
+        screened: 0,
+        accepted: 0,
+        analyzed: 0,
+        reused: 0,
+      },
+    ],
+    discoveredTitle: lead.source.title,
+    selected: null,
+    written: null,
+    outlook: null,
+    issueId: null,
+  };
+  await page.reload();
+  await expect(page.getByText('12 bulundu')).toBeVisible();
+  await page.getByRole('button', { name: 'Görünümü sabitle' }).click();
+  state.studio = {
+    ...state.studio,
+    currentStep: 2,
+    analysis: {
+      title: lead.source.title,
+      output: 'Araştırmanın kayıtlı analiz özeti.',
+      model: 'claude-sonnet',
+    },
+  };
+  await expect(page.getByRole('heading', { name: 'Hangi araştırmayı bulduk?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Canlı adımı takip et' }).click();
+  await expect(page.getByText('Araştırmanın kayıtlı analiz özeti.')).toBeVisible();
+  await capture(page, info, 'studio-live-analysis');
+
+  await page.goto('/');
+  await logout(page);
+  await page.goto('/sunum/akis');
+  await login(page, bob.username);
+  await expect(page.getByRole('heading', { name: 'Sayfa bulunamadı' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bir sayının yolculuğu' })).toHaveCount(0);
+});
+
 test('captures every reader screen and follows issue navigation', async ({ page }, info) => {
   await fixtureApi(page);
   await page.goto('/login');

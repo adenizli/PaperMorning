@@ -1,5 +1,14 @@
 # PaperMorning web okuru
 
+Kendi hesabına özel sunum akışı `/sunum/akis` adresindedir. Sunucunun özel
+ortamında `PAPERMORNING_STUDIO_USERNAME` değerini mevcut okur kullanıcı adıyla
+ayarlayın. Ekran en son üretimin kaydedilmiş aşamalarını izler. Adım
+düğmeleri ekrandaki durağı değiştirir, üretim kendi hızında sürer.
+
+Eski API ile yerel sunum için aynı değişkeni Vite başlatılırken ortamdan verin.
+Yerel önizleme önce oturum sahibini API üzerinden doğrular. Sayı provası,
+hesabın arşivindeki gerçek yayını adım adım gösterir.
+
 `apps/web` bir React ve Vite uygulamasıdır. Tarayıcı aynı kökendeki API'ye, kökteki
 `contracts/openapi.json` dosyasından üretilen `@papermorning/api-client` üzerinden ulaşır.
 Yayımlanmış web sayısı ve indirilen PDF aynı dondurulmuş içeriği kullanır.

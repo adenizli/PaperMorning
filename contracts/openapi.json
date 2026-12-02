@@ -817,6 +817,56 @@
           "preferences"
         ]
       }
+    },
+    "/api/presentation/run": {
+      "get": {
+        "operationId": "getStudioRun",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: no valid session cookie or Bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (also returned for resources owned by another reader).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "summary": "Observe the presenter’s own publication run",
+        "tags": [
+          "studio"
+        ]
+      }
     }
   },
   "info": {
@@ -2267,6 +2317,154 @@
           "DOI",
           "ARXIV",
           "PDF"
+        ]
+      },
+      "StudioAnalysisDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "output",
+          "model"
+        ]
+      },
+      "StudioResearchDto": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "DISCOVERY",
+              "SCREENING",
+              "ANALYSIS",
+              "DONE"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "RUNNING",
+              "COMPLETED",
+              "FAILED"
+            ]
+          },
+          "discovered": {
+            "type": "integer"
+          },
+          "screened": {
+            "type": "integer"
+          },
+          "accepted": {
+            "type": "integer"
+          },
+          "analyzed": {
+            "type": "integer"
+          },
+          "reused": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "topic",
+          "stage",
+          "status",
+          "discovered",
+          "screened",
+          "accepted",
+          "analyzed",
+          "reused"
+        ]
+      },
+      "StudioRun": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StudioState"
+              }
+            ]
+          },
+          "currentStep": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "research": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioResearchDto"
+            }
+          },
+          "discoveredTitle": {
+            "type": "string",
+            "nullable": true
+          },
+          "analysis": {
+            "$ref": "#/components/schemas/StudioAnalysisDto"
+          },
+          "selected": {
+            "type": "integer",
+            "nullable": true
+          },
+          "written": {
+            "type": "integer",
+            "nullable": true
+          },
+          "outlook": {
+            "type": "string",
+            "nullable": true
+          },
+          "issueId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "required": [
+          "status",
+          "currentStep",
+          "date",
+          "updatedAt",
+          "research",
+          "discoveredTitle",
+          "selected",
+          "written",
+          "outlook",
+          "issueId"
+        ]
+      },
+      "StudioState": {
+        "type": "string",
+        "enum": [
+          "IDLE",
+          "RUNNING",
+          "READY",
+          "FAILED",
+          "INTERRUPTED"
         ]
       },
       "TocEntry": {

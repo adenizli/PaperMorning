@@ -24,7 +24,7 @@ export function intendedPath(value: unknown): string {
     const url = new URL(value, base);
     if (url.origin !== base) return '/';
     if (
-      !/^\/(?:archive\/?|settings\/?|issues\/[^/]+(?:\/(?:articles\/[^/]+|outlook))?\/?)?$/i.test(
+      !/^\/(?:archive\/?|settings\/?|sunum\/akis\/?|issues\/[^/]+(?:\/(?:articles\/[^/]+|outlook))?\/?)?$/i.test(
         url.pathname,
       )
     ) {

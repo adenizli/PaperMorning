@@ -14,8 +14,10 @@ import { AccountService } from '../domain/account/service/account.service';
 import { PreferenceService } from '../domain/account/service/preference.service';
 import { FeedbackController } from '../domain/publication/controller/feedback.controller';
 import { PublicationController } from '../domain/publication/controller/publication.controller';
+import { StudioController } from '../domain/publication/controller/studio.controller';
 import { IssueService } from '../domain/publication/service/issue.service';
 import { PublicationService } from '../domain/publication/service/publication.service';
+import { StudioService } from '../domain/publication/service/studio.service';
 import { DatabaseHealthService } from '../service/persistence/database-health.service';
 import { createOpenApiDocument, serializeOpenApi } from './openapi';
 
@@ -33,6 +35,7 @@ export const CONTRACT_CONTROLLERS: Type[] = [
   PreferenceController,
   PublicationController,
   FeedbackController,
+  StudioController,
 ];
 const INJECTED: Type[] = [
   AuthService,
@@ -40,6 +43,7 @@ const INJECTED: Type[] = [
   PreferenceService,
   IssueService,
   PublicationService,
+  StudioService,
   DatabaseHealthService,
 ];
 

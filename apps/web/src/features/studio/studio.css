@@ -1,0 +1,211 @@
+.studio {
+  width: min(1320px, calc(100% - 64px));
+  margin: 0 auto;
+  padding: 24px 0 48px;
+}
+
+.studio-top,
+.studio-heading,
+.studio-context,
+.studio-controls,
+.studio-modes,
+.studio-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.studio-top,
+.studio-heading {
+  justify-content: space-between;
+}
+.studio-top {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 16px;
+}
+.studio-top .wordmark {
+  font-size: clamp(1.5rem, 3vw, 2.5rem);
+}
+.studio-top > a:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--forest);
+}
+.studio-heading {
+  margin-top: 28px;
+}
+.studio-heading p {
+  color: var(--burgundy);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+.studio-heading h1 {
+  color: var(--forest);
+  font-size: clamp(2.8rem, 6vw, 5.5rem);
+}
+.studio-modes .button[aria-pressed='true'],
+.studio-modes .button[aria-pressed='true']:hover {
+  background: var(--forest);
+  color: var(--white);
+}
+.studio-context {
+  margin: 23px 0 31px;
+  color: var(--muted);
+}
+.studio-context select {
+  max-width: 100%;
+  background: var(--white);
+  color: var(--forest);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.6rem 0.8rem;
+}
+
+.studio-graph {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  list-style: none;
+  gap: 0;
+  padding: 0;
+  margin: 0 0 36px;
+}
+.studio-graph li {
+  position: relative;
+}
+.studio-graph li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 24px;
+  left: calc(50% + 28px);
+  width: calc(100% - 56px);
+  border-top: 1px solid var(--rule);
+  pointer-events: none;
+}
+.studio-graph li[data-done='true']::after {
+  border-color: var(--forest);
+}
+.studio-graph button {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  width: 100%;
+  gap: 9px;
+  padding: 0 0.2rem;
+  border: 0;
+  background: transparent;
+  color: var(--forest);
+  font-weight: 600;
+}
+.studio-graph button[aria-current='step'] {
+  font-weight: 800;
+  color: var(--burgundy);
+}
+.studio-node {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--white);
+}
+.studio-graph li[data-done='true'] .studio-node {
+  border-color: var(--forest);
+}
+.studio-graph button[aria-current='step'] .studio-node {
+  border-color: var(--burgundy);
+  color: var(--white);
+  background: var(--burgundy);
+}
+
+.studio-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  min-height: 280px;
+  background: var(--forest);
+  color: var(--white);
+}
+.studio-explain,
+.studio-output {
+  padding: clamp(22px, 3.4vw, 48px);
+}
+.studio-explain > p {
+  color: #d5e1d6;
+  font-size: 0.86rem;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+.studio-explain h2 {
+  font-size: clamp(2rem, 3.4vw, 3.3rem);
+  margin-bottom: 16px;
+}
+.studio-explain > div {
+  line-height: 1.6;
+}
+.studio-output {
+  background: var(--highlight);
+  color: var(--ink);
+  line-height: 1.55;
+}
+.studio-output-label {
+  color: var(--burgundy);
+  font-size: 0.86rem;
+  font-weight: 750;
+  margin-bottom: 12px;
+}
+.studio-output h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 1.65rem;
+  overflow-wrap: anywhere;
+}
+.studio-output h3 + p,
+.studio-output p + p {
+  margin-top: 0.6rem;
+}
+.studio-totals {
+  list-style: none;
+  max-height: 13rem;
+  overflow-y: auto;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.studio-totals li {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+  border-top: 1px solid var(--rule);
+}
+.studio-controls {
+  margin-top: 22px;
+}
+.studio-spacer {
+  flex: 1;
+}
+
+@media (max-width: 680px) {
+  .studio {
+    width: calc(100% - 32px);
+  }
+  .studio-graph {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+  .studio-graph li:nth-child(3)::after {
+    content: none;
+  }
+  .studio-graph button {
+    font-size: 0.85rem;
+  }
+  .studio-detail {
+    grid-template-columns: 1fr;
+  }
+  .studio-spacer {
+    display: none;
+  }
+}

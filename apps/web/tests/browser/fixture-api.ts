@@ -6,6 +6,7 @@ import type {
   Preferences,
   UpdatePreferencesRequest,
   RegisterUserRequest,
+  StudioRun,
 } from '@papermorning/api-client';
 import {
   alice,
@@ -37,6 +38,7 @@ export async function fixtureApi(page: Page) {
     pdfFailure: false,
     firstIssueReady: false,
     firstIssueStarts: 0,
+    studio: undefined as StudioRun | undefined,
   };
   let nextId = 100;
 
@@ -93,6 +95,10 @@ export async function fixtureApi(page: Page) {
     if (pathname === '/api/me' && state.sessionFailure) return route.abort();
     if (!account) return unauthorized();
     if (pathname === '/api/me') return json(account);
+    if (pathname === '/api/presentation/run')
+      return account.id === alice.id && state.studio ? json(state.studio) : missing();
+    if (pathname === '/api/presentation/rehearsal')
+      return account.id === alice.id ? route.fulfill({ status: 204 }) : missing();
     if (pathname === '/api/preferences/catalog') return json(localCatalog);
 
     if (pathname === '/api/preferences') {

@@ -57,6 +57,7 @@ describe('OpenAPI contract (contracts/openapi.json)', () => {
       'GET /api/me getMe',
       'GET /api/preferences getPreferences',
       'GET /api/preferences/catalog getTopicCatalog',
+      'GET /api/presentation/run getStudioRun',
       'POST /api/auth/login login',
       'POST /api/auth/logout logout',
       'POST /api/auth/register registerUser',

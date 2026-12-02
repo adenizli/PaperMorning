@@ -7,6 +7,7 @@ import { AccountModule } from '../account/account.module';
 import { ResearchModule } from '../research/research.module';
 import { FeedbackController } from './controller/feedback.controller';
 import { PublicationController } from './controller/publication.controller';
+import { StudioController } from './controller/studio.controller';
 import { PublicationRepositoryModule } from './repository/publication-repository.module';
 import { ArticleWritingService } from './service/article-writing.service';
 import { DeliveryService } from './service/delivery.service';
@@ -15,6 +16,7 @@ import { EditorialService } from './service/editorial.service';
 import { IssueService } from './service/issue.service';
 import { OutlookService } from './service/outlook.service';
 import { PublicationService } from './service/publication.service';
+import { StudioService } from './service/studio.service';
 
 /**
  * Personalized issues, Ufuk Raporu, immutable archive, delivery state and feedback — one domain
@@ -30,7 +32,7 @@ import { PublicationService } from './service/publication.service';
     FileStorageModule,
     MailModule,
   ],
-  controllers: [PublicationController, FeedbackController],
+  controllers: [PublicationController, FeedbackController, StudioController],
   providers: [
     PublicationService,
     EditorialService,
@@ -39,6 +41,7 @@ import { PublicationService } from './service/publication.service';
     IssueService,
     DeliveryService,
     OperationsService,
+    StudioService,
   ],
   exports: [PublicationService, DeliveryService, OperationsService],
 })
